@@ -24,7 +24,7 @@ from app.user_config import MissingConfigError
 
 # Bump this whenever SYSTEM_PROMPT or build_prompt changes: postings are re-scored per version,
 # and evaluation results stay comparable.
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 # Long descriptions are cut to bound the cost of one call (about 4 characters per token).
 MAX_DESCRIPTION_CHARS = 12_000
@@ -60,6 +60,11 @@ even when the posting mentions AI or the candidate's tools.
 out (contract type not accepted, salary stated below the minimum, location impossible), or when \
 the role is clearly aimed at a more senior level than the candidate's. Internships and \
 apprenticeships are a skip unless the profile's contract types accept them.
+- Seniority has two separate signals. The job title (senior, staff, lead, principal, head of, \
+experienced) states the level of the role: a title above the candidate's level is a "skip". A \
+years-of-experience requirement in the text that is higher than the candidate's is only a \
+stretch: on its own it makes the decision "maybe", not "skip". A preference about job titles \
+applies to the title only, never to years written in the description.
 - decision "apply" when the role is in the right family, the seniority is compatible, the core \
 must-have skills are present and nothing rules it out. A good match does not need to tick every \
 nice-to-have: do not downgrade it to "maybe" for minor gaps.

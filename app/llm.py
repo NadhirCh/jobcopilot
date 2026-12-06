@@ -108,6 +108,8 @@ class GeminiBackend:
         config = self._types.GenerateContentConfig(
             system_instruction=system,
             max_output_tokens=max_tokens,
+            # Same input, same answer: needed to compare prompt versions fairly.
+            temperature=0.0,
             response_mime_type="application/json" if response_schema else None,
             response_schema=response_schema,
         )
