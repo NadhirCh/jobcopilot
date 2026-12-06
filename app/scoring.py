@@ -3,7 +3,7 @@
 Usage:
     uv run python -m app.scoring --dry-run            # what would be scored, and its estimated cost
     uv run python -m app.scoring --limit 20           # score 20 unscored postings (the default)
-    uv run python -m app.scoring --company Doctolib   # only one company's postings
+    uv run python -m app.scoring --company Stripe     # only one company's postings
     uv run python -m app.scoring --all                # every unscored posting
 """
 

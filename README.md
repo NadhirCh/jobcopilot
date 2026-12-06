@@ -171,7 +171,7 @@ Run it again whenever you like: only new or edited postings are written.
 ```bash
 uv run python -m app.scoring --dry-run           # how many postings, estimated cost
 uv run python -m app.scoring --limit 20          # score 20 postings (the default)
-uv run python -m app.scoring --company Doctolib  # one company only
+uv run python -m app.scoring --company Stripe    # one company only
 uv run python -m app.scoring --all               # every posting not scored yet
 ```
 
