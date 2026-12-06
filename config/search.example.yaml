@@ -1,0 +1,27 @@
+# What to collect. Copy this file to config/search.yaml (git-ignored) and adapt it.
+#
+# Matching rules for every list below:
+#   - case-insensitive, whole words: "data" matches "Data Engineer" but not "database";
+#   - end a term with * to match any ending: "develop*" matches "developer", "développeuse".
+
+# Where the job must be. Applied to company job boards (Greenhouse, Lever, Ashby).
+locations:
+  # Keep postings whose location mentions one of these. Empty list = keep every location.
+  include: [France, Paris, Lyon, Lille, Nantes, Bordeaux, Toulouse, Marseille]
+  # Also keep remote postings whose location mentions one of these (e.g. "Remote - Europe").
+  remote_include: [Europe, EMEA, Anywhere, Worldwide]
+
+# Which jobs. Applied to every source. This is your "domain": a cheap filter on job titles,
+# so that only relevant postings are stored (and, later, sent to the LLM).
+titles:
+  # Keep postings whose title mentions one of these. Empty list = keep every title.
+  include: [engineer*, develop*, software, backend, fullstack, full-stack, data, ML, AI]
+  # Drop postings whose title mentions one of these, even if they match `include`.
+  exclude: [intern*, sales, account executive, recruiter]
+
+# France Travail, the French public employment service (optional, needs API credentials in .env).
+france_travail:
+  enabled: false
+  keywords: [python, développeur backend, data engineer]
+  # Region code (INSEE), e.g. "11" = Île-de-France. Leave empty to search all of France.
+  region: "11"

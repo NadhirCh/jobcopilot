@@ -1,0 +1,85 @@
+# Your candidate profile. Copy this file to config/profile.yaml (git-ignored) and replace every <value>.
+#
+# This file is the ONLY source of truth about you: postings are scored against it, and cover
+# letters will never claim anything that is not written here. Keep it factual and verifiable.
+# It stays on your machine: it is never committed, and is only sent to the LLM provider you configure.
+
+identity:
+  name: <First LAST>
+  email: <you@example.com>
+  phone: "<+00 0 00 00 00 00>"
+  location: <City or region>
+  linkedin: <LinkedIn handle>
+  github: <GitHub handle>
+
+seniority: <junior | mid | senior>
+experience_years: <number>
+availability: <immediately | date>
+work_authorization: <e.g. authorized to work in France, no sponsorship needed>
+
+# One or more tracks (kinds of roles you are looking for). Each posting is scored against
+# every track and the best match is kept; the cover letter uses the headline and pitch of that track.
+tracks:
+  <track_1>:
+    headline: <Displayed title, e.g. "Backend Engineer - Python">
+    target_roles:
+      - <Target job title>
+      - <Another job title>
+    pitch: >
+      <2 or 3 sentences presenting you for this track.>
+    must_have: [<required skill>, <another>]
+    nice_to_have: [<nice-to-have skill>, <another>]
+  <track_2>:
+    headline: <...>
+    target_roles: [<...>]
+    pitch: >
+      <...>
+    must_have: [<...>]
+    nice_to_have: [<...>]
+
+locations:
+  accepted:
+    - <Region or city>
+  remote_preference: <on_site | hybrid | full_remote | any>
+
+contract_types: [<permanent | fixed_term | apprenticeship | internship | freelance>]
+
+languages:
+  - name: <Language>
+    level: <native | fluent | B2 | ...>
+
+skills_inventory:            # skills you actually master, grouped as you like
+  <category>: [<skill>, <skill>]
+
+dealbreakers:                # criteria that reject a posting outright
+  - <e.g. Salary below XXk gross per year>
+min_salary_eur: <gross yearly amount>
+
+experience_summary: >
+  <Factual summary of your experience, 2 or 3 lines.>
+
+experience:
+  - title: <Job title>
+    company: <Company>
+    location: <City>
+    start: <YYYY-MM>
+    end: <YYYY-MM | present>
+    parts:                   # optional: split the job into assignments
+      - name: <Assignment>
+        stack: [<technology>, <technology>]
+        highlights:
+          - <Verifiable achievement, with numbers if possible>
+
+education:
+  - degree: <Degree>
+    school: <School>
+    location: <City>
+    start: <YYYY-MM>
+    end: <YYYY-MM>
+
+projects:
+  - name: <Project name>
+    description: <What the project does, in one sentence.>
+    highlights:
+      - <Measurable result>
+    url: <link, optional>

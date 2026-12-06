@@ -1,0 +1,7 @@
+# Fins de ligne LF partout, quel que soit l'OS (Windows, WSL, CI, Docker).
+* text=auto eol=lf
+
+# Fichiers binaires : jamais convertis.
+*.pdf binary
+*.png binary
+*.jpg binary

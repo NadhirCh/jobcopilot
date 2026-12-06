@@ -1,0 +1,79 @@
+"""Database access (SQLAlchemy 2) and tables. Schema changes go through Alembic (migrations/)."""
+
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from decimal import Decimal
+from functools import lru_cache
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Engine,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from app.config import get_settings
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class LLMCall(Base):
+    """One call to a model. Every call goes through app.llm.call_llm, which writes here."""
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+    model: Mapped[str] = mapped_column(String(100))
+    purpose: Mapped[str | None] = mapped_column(String(100))
+    system: Mapped[str | None] = mapped_column(Text)
+    prompt: Mapped[str] = mapped_column(Text)
+    response: Mapped[str | None] = mapped_column(Text)
+    stop_reason: Mapped[str | None] = mapped_column(String(50))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class PostingRow(Base):
+    """A collected posting (mirror of app.models.Posting). One row per (source, source_id)."""
+
+    __tablename__ = "postings"
+    __table_args__ = (UniqueConstraint("source", "source_id", name="uq_postings_source"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    source: Mapped[str] = mapped_column(String(30), index=True)
+    source_id: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    company: Mapped[str] = mapped_column(String(200), index=True)
+    location: Mapped[str] = mapped_column(Text, default="")
+    remote: Mapped[bool | None] = mapped_column(Boolean)
+    description: Mapped[str] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+
+
+@lru_cache
+def get_engine() -> Engine:
+    return create_engine(get_settings().database_url, pool_pre_ping=True)
+
+
+def get_session() -> Iterator[Session]:
+    with sessionmaker(get_engine())() as session:
+        yield session

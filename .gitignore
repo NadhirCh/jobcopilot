@@ -1,0 +1,26 @@
+# Secrets
+.env
+
+# Personal configuration: profile, target companies, search settings.
+# Only the *.example.yaml templates are committed.
+config/*.yaml
+!config/*.example.yaml
+
+# Local data (gold set, eval runs)
+data/
+*.db
+*.sqlite
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# CVs and personal documents
+*.pdf
+docs/
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

@@ -1,0 +1,22 @@
+# Companies whose job boards JobCopilot reads.
+# Copy this file to config/companies.yaml (git-ignored) and replace the list with your own targets.
+#
+# Each entry needs the company's applicant tracking system (ats) and its board token.
+# Find the token in the company's careers page URL, then check it with:
+#   Greenhouse : https://boards-api.greenhouse.io/v1/boards/<token>/jobs
+#   Lever      : https://api.lever.co/v0/postings/<token>?mode=json
+#   Ashby      : https://api.ashbyhq.com/posting-api/job-board/<token>
+#
+# Optional fields:
+#   tracks: profile tracks the company matches (keys of `tracks` in config/profile.yaml)
+#   why:    your own note on why you target this company
+
+companies:
+  - {name: Stripe, ats: greenhouse, token: stripe, tracks: [track_1]}
+  - {name: Cloudflare, ats: greenhouse, token: cloudflare, tracks: [track_1]}
+  - {name: GitLab, ats: greenhouse, token: gitlab, tracks: [track_1]}
+  - {name: Spotify, ats: lever, token: spotify, tracks: [track_1, track_2]}
+  - {name: Palantir, ats: lever, token: palantir, tracks: [track_2]}
+  - {name: Notion, ats: ashby, token: notion, tracks: [track_1]}
+  - {name: OpenAI, ats: ashby, token: openai, tracks: [track_2]}
+  - {name: Linear, ats: ashby, token: linear, tracks: [track_1]}
