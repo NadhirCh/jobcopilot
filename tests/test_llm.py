@@ -1,65 +1,80 @@
-from decimal import Decimal
-from types import SimpleNamespace
-from typing import Any, cast
+"""call_llm: every call is logged with tokens, latency and cost, including failures."""
 
-import anthropic
+from decimal import Decimal
+
 import pytest
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import Settings
 from app.db import LLMCall
-from app.llm import call_llm, cost_usd
+from app.llm import LLMResponse, call_llm, cost_usd
 
 
-class FakeMessages:
+class FakeBackend:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
-        self.kwargs: dict[str, Any] = {}
+        self.calls: list[dict[str, object]] = []
 
-    def create(self, **kwargs: Any) -> SimpleNamespace:
-        self.kwargs = kwargs
+    def generate(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        system: str | None,
+        max_tokens: int,
+        response_schema: type[BaseModel] | None,
+    ) -> LLMResponse:
+        self.calls.append({"model": model, "system": system, "schema": response_schema})
         if self.error:
             raise self.error
-        return SimpleNamespace(
-            model="claude-opus-5-5",
-            stop_reason="end_turn",
-            content=[SimpleNamespace(type="text", text="Hello")],
-            usage=SimpleNamespace(input_tokens=1000, output_tokens=500),
+        return LLMResponse(
+            text="Hello",
+            model="gemini-3.5-flash-lite-001",
+            stop_reason="STOP",
+            input_tokens=1000,
+            output_tokens=500,
         )
 
 
-def fake_client(messages: FakeMessages) -> anthropic.Anthropic:
-    return cast(anthropic.Anthropic, SimpleNamespace(beta=SimpleNamespace(messages=messages)))
+def test_cost_usd_uses_known_prices_and_prefixes() -> None:
+    settings = Settings(_env_file=None)
+    assert cost_usd("gemini-3.5-flash-lite", 1_000_000, 1_000_000, settings) == Decimal("2.80")
+    assert cost_usd("gemini-3.5-flash-lite-001", 1_000_000, 0, settings) == Decimal("0.30")
+    assert cost_usd("unknown-model", 10, 10, settings) is None
 
 
-def test_cost_usd() -> None:
-    assert cost_usd("claude-opus-5-5", 1_000_000, 1_000_000) == Decimal("24")
-    assert cost_usd("unknown-model", 10, 10) is None
+def test_cost_usd_override() -> None:
+    settings = Settings(
+        _env_file=None,
+        llm_input_price_per_mtok=Decimal("1"),
+        llm_output_price_per_mtok=Decimal("2"),
+    )
+    assert cost_usd("unknown-model", 1_000_000, 1_000_000, settings) == Decimal("3")
 
 
 def test_call_llm_logs_success(session: Session) -> None:
-    messages = FakeMessages()
-    text = call_llm(session, "Hi", system="sys", purpose="test", client=fake_client(messages))
+    backend = FakeBackend()
+    row = call_llm(session, "Hi", system="sys", purpose="test", backend=backend)
 
-    assert text == "Hello"
-    assert messages.kwargs["system"] == "sys"
-    row = session.scalars(select(LLMCall)).one()
-    assert (row.model, row.prompt, row.response, row.purpose) == (
-        "claude-opus-5-5",
+    assert row.response == "Hello"
+    assert backend.calls[0]["system"] == "sys"
+    stored = session.scalars(select(LLMCall)).one()
+    assert (stored.model, stored.prompt, stored.purpose) == (
+        "gemini-3.5-flash-lite-001",
         "Hi",
-        "Hello",
         "test",
     )
-    assert (row.input_tokens, row.output_tokens) == (1000, 500)
-    assert row.cost_usd == Decimal("0.014")
-    assert row.latency_ms >= 0
-    assert row.error is None
+    assert (stored.input_tokens, stored.output_tokens) == (1000, 500)
+    assert stored.cost_usd == Decimal("0.00155")  # 1000 x 0.30 + 500 x 2.50, per million
+    assert stored.latency_ms >= 0
+    assert stored.error is None
 
 
 def test_call_llm_logs_failure(session: Session) -> None:
-    messages = FakeMessages(error=RuntimeError("boom"))
     with pytest.raises(RuntimeError):
-        call_llm(session, "Hi", client=fake_client(messages))
+        call_llm(session, "Hi", backend=FakeBackend(error=RuntimeError("boom")))
 
     row = session.scalars(select(LLMCall)).one()
     assert row.error == "RuntimeError: boom"

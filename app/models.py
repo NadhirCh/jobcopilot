@@ -39,6 +39,7 @@ class Score(BaseModel):
     posting_id: str
     score: int = Field(ge=0, le=100)
     decision: Decision
+    track: str | None = None
     reasons: list[str]
     red_flags: list[str] = []
     model: str

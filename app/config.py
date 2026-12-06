@@ -1,7 +1,9 @@
 """Settings read from environment variables (and from .env locally)."""
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,9 +19,14 @@ class Settings(BaseSettings):
     # Folder holding your personal files: profile.yaml, companies.yaml, search.yaml.
     config_dir: Path = PROJECT_ROOT / "config"
 
-    # Default model for call_llm. The Anthropic key is not read here: the SDK reads
-    # ANTHROPIC_API_KEY (or an `ant auth login` profile) itself.
-    llm_model: str = "claude-opus-5-5"
+    # LLM used for scoring. Provider "gemini" reads GOOGLE_API_KEY; provider "anthropic" lets the
+    # anthropic SDK read ANTHROPIC_API_KEY (or an `ant auth login` profile) itself.
+    llm_provider: Literal["gemini", "anthropic"] = "gemini"
+    llm_model: str = "gemini-3.5-flash-lite"
+    google_api_key: SecretStr = SecretStr("")
+    # Optional price override ($ per million tokens) for models missing from app/llm.py.
+    llm_input_price_per_mtok: Decimal | None = None
+    llm_output_price_per_mtok: Decimal | None = None
 
     france_travail_client_id: str = ""
     france_travail_client_secret: SecretStr = SecretStr("")

@@ -5,8 +5,8 @@
 ![Type checked: mypy strict](https://img.shields.io/badge/mypy-strict-blue)
 
 **A personal job-search assistant.** JobCopilot collects job postings from company job boards and
-public APIs, scores each one against your profile with an LLM (with reasons and red flags), and drafts
-a cover letter for the postings *you* approve.
+public APIs, scores each one against your profile with an LLM (Google Gemini by default, Anthropic
+Claude supported), with reasons and red flags, and drafts a cover letter for the postings *you* approve.
 
 It is a copilot, not an autopilot: it never applies anywhere on its own. You stay in the loop for every
 decision.
@@ -16,18 +16,6 @@ on your machine in git-ignored files. The repository only contains code and temp
 
 ---
 
-## Project status
-
-| Step | Status |
-|---|---|
-| Collect postings from Greenhouse, Lever, Ashby and France Travail | ✅ Done |
-| Normalize, filter (location, job titles) and deduplicate them in PostgreSQL | ✅ Done |
-| Log every LLM call (prompt, response, tokens, latency, cost) | ✅ Done |
-| Evaluation method: hand-labeled gold set with a frozen dev/test split | 🟡 Tooling ready |
-| Score postings against the profile with Claude (structured output) | ⏳ Next |
-| Measure scoring quality on the gold set (accuracy, confusion matrix, cost) | ⏳ Planned |
-| Review postings and draft cover letters (API + UI) | ⏳ Planned |
-
 ## How it works
 
 ```
@@ -36,7 +24,7 @@ on your machine in git-ignored files. The repository only contains code and temp
                         │                  ├─► Ashby ──────┤     (stable id,         (location,    (postings)
                         │                  └─► France ─────┘      content hash)      job title)        │
                         │                      Travail                                                 ▼
- config/profile.yaml ───┴──────────────────────────────────────────────► LLM scoring (next) ─► review ─► cover letter
+ config/profile.yaml ───┴──────────────────────────────────────────────► LLM scoring ─► (scores) ─► review ─► letter
                                                                           every call logged in llm_calls
 ```
 
@@ -48,8 +36,9 @@ on your machine in git-ignored files. The repository only contains code and temp
    are kept. This keeps the database focused and avoids paying for LLM calls on irrelevant jobs.
 4. **Store without duplicates.** Each posting has a stable id and a fingerprint of its content.
    Re-running the collection inserts new postings, updates edited ones and leaves the rest untouched.
-5. **Score** *(next)*: an LLM compares each posting with your profile and returns a score, a decision
-   (apply / maybe / skip), its reasons and red flags.
+5. **Score.** An LLM compares each posting with your profile and returns a fit score (0-100), a
+   decision (apply / maybe / skip), the best matching track, its reasons and red flags. The answer is
+   validated against a schema; a posting is re-scored only if its content or the prompt changes.
 6. **Review and draft** *(planned)*: you validate the postings you like; JobCopilot drafts a cover letter
    using only facts from your profile.
 
@@ -62,7 +51,7 @@ on your machine in git-ignored files. The repository only contains code and temp
 | Data | PostgreSQL 17, SQLAlchemy 2 (typed ORM), Alembic (migrations) |
 | Validation and settings | Pydantic v2, pydantic-settings |
 | HTTP | httpx (timeouts, retries, mock transport in tests) |
-| LLM | Anthropic Claude API (official Python SDK) |
+| LLM | Google Gemini API (`google-genai` SDK) by default, Anthropic Claude API (`anthropic` SDK) as an alternative, behind one interface |
 | Packaging | uv, with every dependency version pinned in `uv.lock` |
 | Containers | Docker (non-root image), Docker Compose (app + database with health check) |
 | Quality | Ruff (lint and format), mypy, pytest |
@@ -75,7 +64,11 @@ on your machine in git-ignored files. The repository only contains code and temp
   Scoring quality is measured, not guessed.
 - **Every LLM call is observable.** All model calls go through a single function, `call_llm`, which
   records the prompt, response, model actually used, tokens, latency and cost in dollars, including
-  failed calls.
+  failed calls. Providers are interchangeable behind a small interface, which also makes them easy to
+  fake in tests.
+- **Reliable structured output.** The model must answer with JSON matching a Pydantic schema (enforced
+  natively by Gemini); invalid answers are rejected and counted as failures, never silently defaulted.
+  Prompts are versioned so results stay comparable across iterations.
 - **Robust ingestion.** One failing job board does not stop the run; errors are collected and reported.
   Deduplication relies on deterministic ids (UUIDv5) and SHA-256 content fingerprints, backed by a
   unique constraint in the database.
@@ -122,14 +115,17 @@ cp .env.example .env                                     # API keys
 | `config/profile.yaml` | Your experience, skills, education, the kinds of roles you want (*tracks*), locations, contract types, minimum salary and dealbreakers. It is the only source of truth about you: cover letters will never claim anything that is not in it. |
 | `config/companies.yaml` | The companies you want to follow, with their job board (`greenhouse`, `lever` or `ashby`) and board token. The template explains how to find a token. |
 | `config/search.yaml` | Your **domain**: accepted locations, remote regions, job-title keywords to include or exclude, and (optionally) France Travail keywords and region. |
-| `.env` | `ANTHROPIC_API_KEY` (for scoring, next step) and, optionally, France Travail API credentials. |
+| `.env` | `GOOGLE_API_KEY` (for scoring) and, optionally, France Travail API credentials. |
 
 **Matching rules in `search.yaml`:** terms are case-insensitive whole words (`data` matches
 "Data Engineer" but not "Database"); end a term with `*` to match any ending (`develop*` matches
 "developer"). An empty list means "keep everything".
 
-**For the Anthropic API**, either run `ant auth login` (browser sign-in, no key to copy) or put an API
-key in `ANTHROPIC_API_KEY`. No LLM call is made by the steps available today.
+**LLM provider.** Scoring uses Google Gemini by default: create a key at
+[Google AI Studio](https://aistudio.google.com/apikey) and put it in `GOOGLE_API_KEY`. The default model
+is `gemini-3.5-flash-lite` (cheap and fast); change it with `LLM_MODEL`. To use Anthropic Claude
+instead, set `LLM_PROVIDER=anthropic`, a Claude model in `LLM_MODEL`, and `ANTHROPIC_API_KEY` (or run
+`ant auth login`).
 
 **France Travail is optional.** To use it, create an application on
 [francetravail.io](https://francetravail.io), subscribe it to the *Offres d'emploi v2* API, put its
@@ -170,7 +166,19 @@ Fetched: 3024 | kept: 14 | new: 0 | updated: 0 | unchanged: 0
 
 Run it again whenever you like: only new or edited postings are written.
 
-### 5. Inspect the data
+### 5. Score postings
+
+```bash
+uv run python -m app.scoring --dry-run           # how many postings, estimated cost
+uv run python -m app.scoring --limit 20          # score 20 postings (the default)
+uv run python -m app.scoring --company Doctolib  # one company only
+uv run python -m app.scoring --all               # every posting not scored yet
+```
+
+Each line shows the fit score, the decision and the posting. Start small (`--limit 5`), read the
+results, then score the rest. After 3 failures in a row the command stops, to protect your quota.
+
+### 6. Inspect the data
 
 ```bash
 docker compose exec db psql -U jobcopilot
@@ -179,12 +187,20 @@ docker compose exec db psql -U jobcopilot
 ```sql
 SELECT company, count(*) FROM postings GROUP BY company ORDER BY 2 DESC;
 SELECT company, title, url FROM postings WHERE title ILIKE '%python%';
+
+-- Best matches, with the model's reasons
+SELECT s.score, s.decision, p.company, p.title, s.reasons, s.red_flags, p.url
+FROM scores s JOIN postings p ON p.id = s.posting_id
+ORDER BY s.score DESC LIMIT 20;
+
+-- What scoring cost so far
+SELECT count(*), sum(cost_usd) FROM llm_calls WHERE purpose LIKE 'score:%';
 ```
 
 Or connect any SQL client (DBeaver, pgAdmin, VS Code) to `localhost:5433`, database, user and password
 `jobcopilot`.
 
-### 6. Build your gold set (for the evaluation step)
+### 7. Build your gold set (for the evaluation step)
 
 Scoring quality is measured against your own judgment:
 
@@ -233,10 +249,12 @@ uv run alembic upgrade head
 | `app/config.py` | Settings from environment variables and `.env` (pydantic-settings) |
 | `app/user_config.py` | Loads your `companies.yaml` and `search.yaml`; location and title filters |
 | `app/models.py` | Domain models: `Posting`, `Score` |
-| `app/db.py` | SQLAlchemy tables: `postings`, `llm_calls` |
+| `app/db.py` | SQLAlchemy tables: `postings`, `scores`, `llm_calls` |
 | `app/sources/` | One client per source: Greenhouse, Lever, Ashby, France Travail |
 | `app/ingest.py` | Collection command: fetch, filter, deduplicate, store |
-| `app/llm.py` | `call_llm`: the single entry point for LLM calls, each one logged with its cost |
+| `app/llm.py` | `call_llm`: the single entry point for LLM calls (Gemini or Claude), each one logged with its cost |
+| `app/profile.py` | Loads your profile and removes contact details before it is sent to the LLM |
+| `app/scoring.py` | Scoring prompt, output schema and the scoring command |
 | `migrations/` | Alembic database migrations |
 | `config/*.example.yaml` | Templates for your personal files |
 | `scripts/split_gold.py` | Freezes the dev/test split of your gold set |
@@ -248,5 +266,8 @@ uv run alembic upgrade head
 - **Never in the Docker image:** `config/`, `.env`, `data/` (see `.dockerignore`).
 - **Secrets:** a gitleaks pre-commit hook blocks commits containing API keys, and CI scans the whole git
   history on every push.
-- **What leaves your machine:** requests to the job boards you list, and (from the scoring step) your
-  profile and postings sent to the Anthropic API.
+- **What leaves your machine:** requests to the job boards you list, and, when scoring, your profile and
+  each posting sent to the LLM provider you chose. Contact details (name, email, phone, LinkedIn, GitHub)
+  are removed from the profile first.
+- **Gemini free tier:** Google states that free-tier data may be used to improve its products. Use a
+  paid-tier key if you do not want your profile used that way.

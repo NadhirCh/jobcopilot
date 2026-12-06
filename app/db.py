@@ -7,9 +7,11 @@ from decimal import Decimal
 from functools import lru_cache
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     Engine,
+    ForeignKey,
     Integer,
     Numeric,
     String,
@@ -67,6 +69,32 @@ class PostingRow(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     content_hash: Mapped[str] = mapped_column(String(64))
+
+
+class ScoreRow(Base):
+    """The LLM's assessment of one posting, per prompt version and per posting version."""
+
+    __tablename__ = "scores"
+    __table_args__ = (
+        UniqueConstraint("posting_id", "prompt_version", "content_hash", name="uq_scores_version"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    posting_id: Mapped[str] = mapped_column(
+        ForeignKey("postings.id", ondelete="CASCADE"), index=True
+    )
+    content_hash: Mapped[str] = mapped_column(String(64))  # the posting version that was scored
+    prompt_version: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(100))
+    score: Mapped[int] = mapped_column(Integer)
+    decision: Mapped[str] = mapped_column(String(10))
+    track: Mapped[str | None] = mapped_column(String(100))
+    reasons: Mapped[list[str]] = mapped_column(JSON)
+    red_flags: Mapped[list[str]] = mapped_column(JSON)
+    llm_call_id: Mapped[str | None] = mapped_column(ForeignKey("llm_calls.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
 
 
 @lru_cache
