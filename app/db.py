@@ -20,6 +20,7 @@ from sqlalchemy import (
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.config import get_settings
 
@@ -69,6 +70,9 @@ class PostingRow(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     content_hash: Mapped[str] = mapped_column(String(64))
+    # Your own decision, set from the review page: new, interested, rejected or applied.
+    status: Mapped[str] = mapped_column(String(20), server_default="new", default="new")
+    status_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ScoreRow(Base):
@@ -99,7 +103,11 @@ class ScoreRow(Base):
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+    url = get_settings().database_url
+    if url in ("sqlite://", "sqlite:///:memory:"):
+        # In-memory SQLite (tests): one shared connection, usable from the API's worker thread.
+        return create_engine(url, connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    return create_engine(url, pool_pre_ping=True)
 
 
 def get_session() -> Iterator[Session]:

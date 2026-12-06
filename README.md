@@ -39,8 +39,10 @@ on your machine in git-ignored files. The repository only contains code and temp
 5. **Score.** An LLM compares each posting with your profile and returns a fit score (0-100), a
    decision (apply / maybe / skip), the best matching track, its reasons and red flags. The answer is
    validated against a schema; a posting is re-scored only if its content or the prompt changes.
-6. **Review and draft** *(planned)*: you validate the postings you like; JobCopilot drafts a cover letter
-   using only facts from your profile.
+6. **Review.** A web page lists the postings best score first, with the model's reasons and red flags.
+   You mark each one interested, rejected or applied; JobCopilot never applies anywhere by itself.
+7. **Draft** *(planned)*: for the postings you mark interested, JobCopilot drafts a cover letter using
+   only facts from your profile.
 
 ## Tech stack
 
@@ -140,6 +142,7 @@ docker compose up --build
 This starts PostgreSQL (published on `localhost:5433`) and the API (`localhost:8000`). Database
 migrations are applied automatically before the API starts.
 
+- <http://localhost:8000> → the review page (see step 6)
 - <http://localhost:8000/health> → `{"status":"ok"}`
 - <http://localhost:8000/docs> → interactive API documentation
 
@@ -178,7 +181,25 @@ uv run python -m app.scoring --all               # every posting not scored yet
 Each line shows the fit score, the decision and the posting. Start small (`--limit 5`), read the
 results, then score the rest. After 3 failures in a row the command stops, to protect your quota.
 
-### 6. Inspect the data
+### 6. Review your matches
+
+Open <http://localhost:8000>. Postings are listed best score first, filtered by decision (apply and
+maybe by default), status, minimum score, company or title. Select one to read the model's reasons,
+red flags and the full description, then mark it:
+
+| Status | Meaning |
+|---|---|
+| `interested` | Worth a cover letter |
+| `rejected` | Not for you |
+| `applied` | You applied yourself (a note for you: JobCopilot never applies) |
+
+Keyboard: `j` / `k` to move, `i` interested, `r` rejected, `a` applied. Each posting shows its latest
+score; if the posting changed after it was scored, the page says so.
+
+The same data is available as a JSON API (`/api/postings`, `/api/postings/{id}`,
+`/api/postings/{id}/status`, `/api/stats`), documented at <http://localhost:8000/docs>.
+
+To query the database directly:
 
 ```bash
 docker compose exec db psql -U jobcopilot
@@ -264,7 +285,9 @@ uv run alembic upgrade head
 
 | Path | Role |
 |---|---|
-| `app/main.py` | FastAPI application |
+| `app/main.py` | FastAPI application; serves the review page |
+| `app/api.py` | Review API: list and filter scored postings, read one, record your decision |
+| `app/static/index.html` | The review page (plain HTML and JavaScript, no build step) |
 | `app/config.py` | Settings from environment variables and `.env` (pydantic-settings) |
 | `app/user_config.py` | Loads your `companies.yaml` and `search.yaml`; location and title filters |
 | `app/models.py` | Domain models: `Posting`, `Score` |

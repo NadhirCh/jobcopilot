@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobCopilot — Review</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
+    --apply: #157f3d; --apply-bg: #e7f6ec; --maybe: #9a6700; --maybe-bg: #fff4d6;
+    --skip: #8a8f98; --skip-bg: #f0f1f3; --accent: #3056d3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0 0 4px; font-size: 18px; }
+  #stats { color: var(--muted); font-size: 13px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 24px;
+             background: var(--card); border-bottom: 1px solid var(--line);
+             position: sticky; top: 0; z-index: 1; }
+  .filters label { display: flex; gap: 4px; align-items: center; color: var(--muted); }
+  .filters input[type=search], .filters input[type=number], .filters select {
+    padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  .filters input[type=number] { width: 64px; }
+  main { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 16px; padding: 16px 24px; }
+  #list { display: flex; flex-direction: column; gap: 8px; }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+          cursor: pointer; display: grid; grid-template-columns: 44px 1fr; gap: 10px; }
+  .item:hover { border-color: #c7cdd6; }
+  .item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .item.done { opacity: .55; }
+  .score { font-size: 18px; font-weight: 700; text-align: center; align-self: center; }
+  .title { font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px;
+           font-weight: 600; margin-right: 4px; }
+  .b-apply { color: var(--apply); background: var(--apply-bg); }
+  .b-maybe { color: var(--maybe); background: var(--maybe-bg); }
+  .b-skip, .b-unscored { color: var(--skip); background: var(--skip-bg); }
+  .b-status { color: var(--accent); background: #e8edfb; }
+  #detail { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px;
+            position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
+  #detail h2 { margin: 0 0 4px; font-size: 17px; }
+  #detail h3 { font-size: 13px; margin: 16px 0 4px; text-transform: uppercase; color: var(--muted); }
+  #detail ul { margin: 0; padding-left: 18px; }
+  .flags li { color: #b42318; }
+  .actions { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card);
+           font: inherit; cursor: pointer; }
+  button:hover { border-color: #98a2b3; }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .description { white-space: pre-wrap; font-size: 13px; border-top: 1px solid var(--line);
+                 padding-top: 12px; margin-top: 12px; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+  .pager { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+  .warn { color: var(--maybe); font-size: 12px; }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px;
+        font-size: 11px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } #detail { position: static; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>JobCopilot</h1>
+  <div id="stats">Loading…</div>
+</header>
+
+<form class="filters" id="filters">
+  <label><input type="checkbox" name="decision" value="apply" checked> apply</label>
+  <label><input type="checkbox" name="decision" value="maybe" checked> maybe</label>
+  <label><input type="checkbox" name="decision" value="skip"> skip</label>
+  <label><input type="checkbox" name="decision" value="unscored"> unscored</label>
+  <label>Status
+    <select name="status">
+      <option value="new">new</option>
+      <option value="interested">interested</option>
+      <option value="rejected">rejected</option>
+      <option value="applied">applied</option>
+      <option value="">all</option>
+    </select>
+  </label>
+  <label>Min score <input type="number" name="min_score" min="0" max="100" value="0"></label>
+  <label><input type="search" name="q" placeholder="Search titles…"></label>
+  <label><input type="search" name="company" placeholder="Company"></label>
+  <span class="meta">Keys: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>i</kbd> interested,
+    <kbd>r</kbd> rejected, <kbd>a</kbd> applied</span>
+</form>
+
+<main>
+  <section>
+    <div id="list"></div>
+    <div class="pager">
+      <span id="count"></span>
+      <span><button id="prev" type="button">← Prev</button> <button id="next" type="button">Next →</button></span>
+    </div>
+  </section>
+  <aside id="detail"><div class="empty">Select a posting to see why it was scored this way.</div></aside>
+</main>
+
+<script>
+// All text from postings is inserted with textContent, never as HTML.
+const PAGE = 30;
+const state = { offset: 0, total: 0, items: [], selected: null };
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else if (k.startsWith("on")) node[k] = v; else node.setAttribute(k, v);
+  }
+  for (const child of children) if (child != null) node.append(child);
+  return node;
+}
+
+function badge(text, kind) { return el("span", { class: `badge b-${kind}` }, text); }
+
+function query() {
+  const form = new FormData($("#filters"));
+  const params = new URLSearchParams();
+  for (const d of form.getAll("decision")) params.append("decision", d);
+  if (form.get("status")) params.append("status", form.get("status"));
+  for (const key of ["min_score", "q", "company"]) {
+    const value = String(form.get(key) || "").trim();
+    if (value && value !== "0") params.set(key, value);
+  }
+  params.set("limit", PAGE);
+  params.set("offset", state.offset);
+  return params;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+  return response.json();
+}
+
+async function loadStats() {
+  const s = await api("/api/stats");
+  const d = s.by_decision, st = s.by_status;
+  $("#stats").textContent =
+    `${s.postings} postings — apply ${d.apply || 0}, maybe ${d.maybe || 0}, skip ${d.skip || 0}, ` +
+    `unscored ${d.unscored || 0} · interested ${st.interested || 0}, applied ${st.applied || 0}, ` +
+    `rejected ${st.rejected || 0}`;
+}
+
+async function loadList() {
+  const page = await api(`/api/postings?${query()}`);
+  state.total = page.total;
+  state.items = page.items;
+  renderList();
+  if (state.items.length && !state.items.some((p) => p.id === state.selected)) select(state.items[0].id);
+  if (!state.items.length) { state.selected = null; renderEmptyDetail(); }
+}
+
+function renderList() {
+  const list = $("#list");
+  list.replaceChildren();
+  if (!state.items.length) list.append(el("div", { class: "empty" }, "No posting matches these filters."));
+  for (const p of state.items) {
+    const done = p.status !== "new";
+    list.append(el("div", {
+        class: `item${p.id === state.selected ? " selected" : ""}${done ? " done" : ""}`,
+        onclick: () => select(p.id),
+      },
+      el("div", { class: "score" }, p.score ?? "–"),
+      el("div", {},
+        el("div", { class: "title" }, p.title),
+        el("div", { class: "meta" }, `${p.company} · ${p.location || "location not stated"}`),
+        el("div", {}, badge(p.decision || "unscored", p.decision || "unscored"),
+          done ? badge(p.status, "status") : null,
+          p.track ? el("span", { class: "meta" }, p.track) : null),
+      ),
+    ));
+  }
+  const end = Math.min(state.offset + PAGE, state.total);
+  $("#count").textContent = state.total ? `${state.offset + 1}–${end} of ${state.total}` : "";
+  $("#prev").disabled = state.offset === 0;
+  $("#next").disabled = end >= state.total;
+}
+
+function renderEmptyDetail() {
+  $("#detail").replaceChildren(el("div", { class: "empty" }, "Select a posting to see why it was scored this way."));
+}
+
+async function select(id) {
+  state.selected = id;
+  renderList();
+  const p = await api(`/api/postings/${encodeURIComponent(id)}`);
+  if (state.selected !== id) return;
+  const actions = el("div", { class: "actions" });
+  for (const status of ["interested", "rejected", "applied", "new"]) {
+    actions.append(el("button", {
+      type: "button", class: p.status === status ? "active" : "",
+      onclick: () => setStatus(p.id, status),
+    }, status === "new" ? "reset" : status));
+  }
+  const listOf = (items, cls) => items.length
+    ? el("ul", { class: cls }, ...items.map((t) => el("li", {}, t)))
+    : el("div", { class: "meta" }, "None.");
+  $("#detail").replaceChildren(
+    el("h2", {}, p.title),
+    el("div", { class: "meta" },
+      `${p.company} · ${p.location || "location not stated"} · ${p.source}` +
+      (p.remote === true ? " · remote" : "")),
+    el("div", { style: "margin-top:8px" },
+      badge(p.decision || "unscored", p.decision || "unscored"),
+      p.score != null ? el("strong", {}, ` ${p.score}/100 `) : null,
+      p.track ? el("span", { class: "meta" }, `track ${p.track} · prompt ${p.prompt_version}`) : null),
+    p.score_outdated ? el("div", { class: "warn" }, "The posting changed after it was scored.") : null,
+    actions,
+    p.url ? el("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open the original posting ↗") : null,
+    el("h3", {}, "Why"), listOf(p.reasons, ""),
+    el("h3", {}, "Red flags"), listOf(p.red_flags, "flags"),
+    el("div", { class: "description" }, p.description),
+  );
+}
+
+async function setStatus(id, status) {
+  await api(`/api/postings/${encodeURIComponent(id)}/status`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }),
+  });
+  const index = state.items.findIndex((p) => p.id === id);
+  await Promise.all([loadList(), loadStats()]);
+  // Move on to the next posting, as in an inbox.
+  const next = state.items[Math.min(index, state.items.length - 1)];
+  if (next) await select(next.id);
+}
+
+function move(step) {
+  const index = state.items.findIndex((p) => p.id === state.selected);
+  const next = state.items[index + step];
+  if (next) select(next.id);
+}
+
+let timer;
+$("#filters").addEventListener("input", () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => { state.offset = 0; loadList().catch(showError); }, 250);
+});
+$("#filters").addEventListener("submit", (e) => e.preventDefault());
+$("#prev").onclick = () => { state.offset = Math.max(0, state.offset - PAGE); loadList().catch(showError); };
+$("#next").onclick = () => { state.offset += PAGE; loadList().catch(showError); };
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input, select") || !state.selected) return;
+  const keys = { j: () => move(1), k: () => move(-1), i: () => setStatus(state.selected, "interested"),
+                 r: () => setStatus(state.selected, "rejected"), a: () => setStatus(state.selected, "applied") };
+  if (keys[e.key]) { e.preventDefault(); Promise.resolve(keys[e.key]()).catch(showError); }
+});
+
+function showError(error) {
+  $("#stats").textContent = `Error: ${error.message}`;
+}
+
+Promise.all([loadStats(), loadList()]).catch(showError);
+</script>
+</body>
+</html>
