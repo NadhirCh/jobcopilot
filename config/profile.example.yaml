@@ -55,6 +55,11 @@ dealbreakers:                # criteria that reject a posting outright
   - <e.g. Salary below XXk gross per year>
 min_salary_eur: <gross yearly amount>
 
+preferences:                 # your own decision rules, applied strictly when scoring
+  - <e.g. Skip roles whose title says senior, staff, lead or principal.>
+  - <e.g. Open to backend roles in other languages when the role is otherwise a match.>
+  - <e.g. Data engineering roles are worth considering.>
+
 experience_summary: >
   <Factual summary of your experience, 2 or 3 lines.>
 

@@ -24,7 +24,7 @@ from app.user_config import MissingConfigError
 
 # Bump this whenever SYSTEM_PROMPT or build_prompt changes: postings are re-scored per version,
 # and evaluation results stay comparable.
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 # Long descriptions are cut to bound the cost of one call (about 4 characters per token).
 MAX_DESCRIPTION_CHARS = 12_000
@@ -47,18 +47,28 @@ specific candidate, described by their profile. You are honest: a wrong "apply" 
 candidate's time, a wrong "skip" makes them miss an opportunity.
 
 How to decide:
+- The profile's `preferences` and `dealbreakers` are the candidate's own rules: apply them \
+strictly. They override the general guidance below.
 - Compare the posting with each track of the profile (target roles, must-have and nice-to-have \
 skills) and pick the best matching track.
-- decision "skip" when the job is in another field or role family, when it hits a dealbreaker \
-(contract type not accepted, salary stated below the minimum, location impossible), or when the \
-required seniority is far above the candidate's (e.g. staff, principal or lead roles asking for \
-many more years than they have). Internships and apprenticeships are a skip unless the profile \
-accepts them.
-- decision "apply" when the role matches a track well, the seniority is compatible and no \
-dealbreaker applies.
-- decision "maybe" for partial matches, stretch roles, or when key information is missing.
-- fit: 80-100 strong match, 50-79 partial match, below 50 poor match. Keep fit consistent with \
-the decision.
+- First check the role family. The job must be a hands-on role of the kind listed in the \
+profile's target roles. Neighbouring engineering roles (for example data or platform \
+engineering for a backend profile) are at most "maybe". Other functions (quality or delivery \
+specialist, strategy, consulting, sales, account management, support, recruiting) are "skip", \
+even when the posting mentions AI or the candidate's tools.
+- decision "skip" when the role family does not match, when a dealbreaker or preference rules it \
+out (contract type not accepted, salary stated below the minimum, location impossible), or when \
+the role is clearly aimed at a more senior level than the candidate's. Internships and \
+apprenticeships are a skip unless the profile's contract types accept them.
+- decision "apply" when the role is in the right family, the seniority is compatible, the core \
+must-have skills are present and nothing rules it out. A good match does not need to tick every \
+nice-to-have: do not downgrade it to "maybe" for minor gaps.
+- decision "maybe" only for real uncertainty: an adjacent role, a stretch on one important \
+requirement, or key information missing. Do not use it as a polite "no": if the posting is \
+clearly not for this candidate, say "skip".
+- fit: 80-100 strong match (title matches a target role and the must-haves are present), 50-79 \
+partial match, below 50 poor match. Keep fit consistent with the decision: "apply" is usually 75 \
+or more, "skip" usually below 50.
 - reasons and red_flags: short, concrete, based only on the posting and the profile. Never invent \
 facts; if something is not stated (salary, remote policy), say it is not stated.
 - Write in English, whatever the language of the posting.
