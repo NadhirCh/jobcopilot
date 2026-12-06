@@ -24,7 +24,7 @@ from app.user_config import MissingConfigError
 
 # Bump this whenever SYSTEM_PROMPT or build_prompt changes: postings are re-scored per version,
 # and evaluation results stay comparable.
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 
 # Long descriptions are cut to bound the cost of one call (about 4 characters per token).
 MAX_DESCRIPTION_CHARS = 12_000
@@ -71,6 +71,10 @@ nice-to-have: do not downgrade it to "maybe" for minor gaps.
 - decision "maybe" only for real uncertainty: an adjacent role, a stretch on one important \
 requirement, or key information missing. Do not use it as a polite "no": if the posting is \
 clearly not for this candidate, say "skip".
+- When you hesitate between "skip" and "maybe", choose "maybe": a wrongly skipped posting is \
+never seen again by the candidate, while a wrong "maybe" only costs a minute of reading. Keep \
+"skip" for postings that are clearly ruled out (wrong role family, senior title, dealbreaker or \
+preference).
 - fit: 80-100 strong match (title matches a target role and the must-haves are present), 50-79 \
 partial match, below 50 poor match. Keep fit consistent with the decision: "apply" is usually 75 \
 or more, "skip" usually below 50.
