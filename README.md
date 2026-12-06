@@ -200,15 +200,34 @@ SELECT count(*), sum(cost_usd) FROM llm_calls WHERE purpose LIKE 'score:%';
 Or connect any SQL client (DBeaver, pgAdmin, VS Code) to `localhost:5433`, database, user and password
 `jobcopilot`.
 
-### 7. Build your gold set (for the evaluation step)
+### 7. Measure scoring quality on your gold set
 
 Scoring quality is measured against your own judgment:
 
-1. Save about 30 real postings as text files in `data/gold/postings/` (`001.txt`, `002.txt`, …, URL on
-   the first line), mixing clear matches, clear mismatches and borderline cases.
+1. Save about 30 real postings as text files in `data/gold/postings/` (`001.txt`, `002.txt`, …: URL on
+   the first line, then `Title : …`, `Company : …`, `Location : …` lines, a blank line and the text),
+   mixing clear matches, clear mismatches and borderline cases.
 2. Label each one yourself in `data/gold/labels.csv`, **before** any model sees it:
-   `id,decision,fit,main_reason,red_flags,hesitated` (decision is `apply`, `maybe` or `skip`; fit is 0-100).
-3. Freeze the dev/test split once: `uv run python scripts/split_gold.py`.
+   `id,decision,fit,main_reason,red_flags,hesitated`. Decision is `apply`, `maybe` (or `maybe_apply`)
+   or `skip`; fit is `low`, `medium`, `high` or a number 0-100; hesitated is `true` or `false`.
+3. Check the labels, then freeze the dev/test split once (20/10, stratified by decision):
+   ```bash
+   uv run python -m app.gold check
+   uv run python -m app.gold split
+   ```
+4. Evaluate:
+   ```bash
+   uv run python -m app.evaluate --split dev --dry-run     # estimated cost
+   uv run python -m app.evaluate --split dev               # improve the prompt against this one
+   uv run python -m app.evaluate --split test --milestone  # held-out set, only at milestones
+   ```
+   The report shows decision accuracy (overall, and separately where you hesitated), a confusion
+   matrix, the costly mistakes (a good job skipped, a bad job recommended), fit-band agreement and
+   bias, cost and latency, and every disagreement with both your reason and the model's. A JSON copy
+   is saved in `data/eval/runs/`.
+
+Never change a label after seeing the model's answer, and only look at test results at milestones:
+otherwise the measurement stops meaning anything.
 
 `data/` is git-ignored: postings belong to the companies that published them, and your labels are
 personal.
@@ -257,7 +276,8 @@ uv run alembic upgrade head
 | `app/scoring.py` | Scoring prompt, output schema and the scoring command |
 | `migrations/` | Alembic database migrations |
 | `config/*.example.yaml` | Templates for your personal files |
-| `scripts/split_gold.py` | Freezes the dev/test split of your gold set |
+| `app/gold.py` | Loads your gold set, validates labels, freezes the dev/test split |
+| `app/evaluate.py` | Scores the gold set and reports accuracy, confusion matrix, costly mistakes, cost and latency |
 | `tests/` | pytest suite (no network, no database server needed) |
 
 ## Privacy and security
