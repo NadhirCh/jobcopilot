@@ -145,17 +145,6 @@ Then open <http://localhost:8000> to review your matches.
 | [Measuring scoring quality](docs-public/evaluation.md) | Building your own gold set, the evaluation report, results and lessons |
 | [JSON API](docs-public/api.md) | Endpoints behind the review page |
 
-## Status and roadmap
-
-- [x] Collection from Greenhouse, Lever, Ashby and France Travail, with filters and deduplication
-- [x] LLM scoring with a validated schema, cost logging and resumable runs
-- [x] Gold set and evaluation report (dev/test split, costly-mistake tracking)
-- [x] Review page and JSON API
-- [x] Adding postings by hand (pasted text or job-board link)
-- [ ] Cover letter drafts for postings marked interested, grounded in the profile
-- [ ] Daily list of new matches
-- [ ] Tracking how many of the day's top 5 postings are worth applying to
-
 ## Project structure
 
 | Path | Role |
