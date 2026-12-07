@@ -3,6 +3,7 @@
 .git
 data
 docs
+docs-public
 config
 *.pdf
 **/__pycache__
