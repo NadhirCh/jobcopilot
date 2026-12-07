@@ -13,7 +13,8 @@
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
          background: var(--bg); color: var(--text); }
-  header { padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header { padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line);
+           display: flex; justify-content: space-between; align-items: center; gap: 16px; }
   header h1 { margin: 0 0 4px; font-size: 18px; }
   #stats { color: var(--muted); font-size: 13px; }
   .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 24px;
@@ -55,6 +56,15 @@
   .empty { color: var(--muted); padding: 24px; text-align: center; }
   .pager { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
   .warn { color: var(--maybe); font-size: 12px; }
+  .b-manual { color: #6941c6; background: #f4f0ff; }
+  #add-form label { display: block; margin: 10px 0 4px; font-weight: 600; font-size: 13px; }
+  #add-form input[type=text], #add-form input[type=url], #add-form textarea {
+    width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  #add-form textarea { min-height: 220px; resize: vertical; }
+  #add-form .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  #add-form .or { margin: 14px 0 0; color: var(--muted); font-size: 12px; text-transform: uppercase; }
+  .error { color: #b42318; margin-top: 8px; white-space: pre-wrap; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px;
         font-size: 11px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } #detail { position: static; } }
@@ -62,8 +72,11 @@
 </head>
 <body>
 <header>
-  <h1>JobCopilot</h1>
-  <div id="stats">Loading…</div>
+  <div>
+    <h1>JobCopilot</h1>
+    <div id="stats">Loading…</div>
+  </div>
+  <button id="add" type="button">+ Add a posting</button>
 </header>
 
 <form class="filters" id="filters">
@@ -168,6 +181,7 @@ function renderList() {
         el("div", { class: "title" }, p.title),
         el("div", { class: "meta" }, `${p.company} · ${p.location || "location not stated"}`),
         el("div", {}, badge(p.decision || "unscored", p.decision || "unscored"),
+          p.source === "manual" ? badge("manual", "manual") : null,
           done ? badge(p.status, "status") : null,
           p.track ? el("span", { class: "meta" }, p.track) : null),
       ),
@@ -242,11 +256,77 @@ $("#filters").addEventListener("submit", (e) => e.preventDefault());
 $("#prev").onclick = () => { state.offset = Math.max(0, state.offset - PAGE); loadList().catch(showError); };
 $("#next").onclick = () => { state.offset += PAGE; loadList().catch(showError); };
 document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input, select") || !state.selected) return;
+  if (e.target.matches("input, select, textarea") || !state.selected) return;
   const keys = { j: () => move(1), k: () => move(-1), i: () => setStatus(state.selected, "interested"),
                  r: () => setStatus(state.selected, "rejected"), a: () => setStatus(state.selected, "applied") };
   if (keys[e.key]) { e.preventDefault(); Promise.resolve(keys[e.key]()).catch(showError); }
 });
+
+function showAddForm() {
+  state.selected = null;
+  renderList();
+  const field = (label, input) => el("div", {}, el("label", {}, label), input);
+  const input = (name, type = "text", placeholder = "") => el("input", { name, type, placeholder });
+  const error = el("div", { class: "error" });
+  const submit = el("button", { type: "submit", class: "primary" }, "Add");
+  const form = el("form", { id: "add-form" },
+    el("h2", {}, "Add a posting"),
+    el("div", { class: "meta" },
+      "Paste the text of a posting found elsewhere, or give the link of a Greenhouse, Lever or " +
+      "Ashby job page. Other sites are not fetched: paste their text."),
+    field("Link", input("url", "url", "https://jobs.lever.co/company/…")),
+    el("div", { class: "or" }, "and / or paste the posting"),
+    el("div", { class: "row" },
+      field("Title", input("title")), field("Company", input("company")),
+      field("Location", input("location"))),
+    field("Posting text", el("textarea", { name: "description" })),
+    el("label", {}, el("input", { type: "checkbox", name: "score", checked: "" }),
+      " Score it now (one LLM call, about $0.002)"),
+    el("div", { class: "actions" }, submit,
+      el("button", { type: "button", onclick: () => { renderEmptyDetail(); loadList().catch(showError); } },
+        "Cancel")),
+    error,
+  );
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const body = { score: data.get("score") === "on" };
+    for (const key of ["url", "title", "company", "location", "description"]) {
+      const value = String(data.get(key) || "").trim();
+      if (value) body[key] = value;
+    }
+    submit.disabled = true;
+    submit.textContent = body.score ? "Adding and scoring…" : "Adding…";
+    error.textContent = "";
+    try {
+      const response = await fetch("/api/postings/manual", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        const detail = result.detail;
+        error.textContent = typeof detail === "string" ? detail
+          : (detail || []).map((d) => d.msg).join("; ") || `Error ${response.status}`;
+        return;
+      }
+      await loadStats();
+      await select(result.posting.id);
+      if (!result.created) $("#detail").prepend(el("div", { class: "warn" }, "Already known: shown below."));
+      if (result.score_error) {
+        $("#detail").prepend(el("div", { class: "error" }, `Saved, but scoring failed: ${result.score_error}`));
+      }
+      loadList().catch(showError);
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "Add";
+    }
+  };
+  $("#detail").replaceChildren(form);
+  form.querySelector("input").focus();
+}
+$("#add").onclick = showAddForm;
 
 function showError(error) {
   $("#stats").textContent = `Error: ${error.message}`;

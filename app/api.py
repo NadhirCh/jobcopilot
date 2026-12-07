@@ -1,20 +1,42 @@
 """Review API: list scored postings, read one, and record your own decision on it."""
 
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import PostingRow, ScoreRow, get_session
+from app.llm import default_backend
+from app.manual import ManualPostingError, add_posting, build_posting
+from app.profile import load_profile, profile_for_llm
+from app.scoring import score_posting
+from app.sources.common import make_client
 
 router = APIRouter(prefix="/api")
 
 Status = Literal["new", "interested", "rejected", "applied"]
 DecisionFilter = Literal["apply", "maybe", "skip", "unscored"]
 SessionDep = Annotated[Session, Depends(get_session)]
+Scorer = Callable[[Session, PostingRow], ScoreRow]
+
+
+def get_http_client() -> Iterator[httpx.Client]:
+    with make_client() as client:
+        yield client
+
+
+def get_scorer() -> Scorer:
+    """Scores one posting with your profile and the configured LLM (replaced in tests)."""
+
+    def scorer(session: Session, posting: PostingRow) -> ScoreRow:
+        return score_posting(session, posting, profile_for_llm(load_profile()), default_backend())
+
+    return scorer
 
 
 class PostingSummary(BaseModel):
@@ -49,6 +71,24 @@ class PostingPage(BaseModel):
 
 class StatusUpdate(BaseModel):
     status: Status
+
+
+class ManualPosting(BaseModel):
+    """Pasted text (title, company, description), or only the URL of a supported job board."""
+
+    url: str | None = None
+    title: str | None = None
+    company: str | None = None
+    location: str | None = None
+    description: str | None = None
+    score: bool = True
+
+
+class ManualResult(BaseModel):
+    posting: PostingSummary
+    created: bool
+    # Set when scoring was asked for but failed: the posting is saved anyway.
+    score_error: str | None = None
 
 
 class Stats(BaseModel):
@@ -147,6 +187,51 @@ def latest_score_of(session: Session, posting_id: str) -> ScoreRow | None:
         .order_by(ScoreRow.created_at.desc())
         .limit(1)
     ).first()
+
+
+@router.post("/postings/manual")
+def add_manual_posting(
+    body: ManualPosting,
+    response: Response,
+    session: SessionDep,
+    client: Annotated[httpx.Client, Depends(get_http_client)],
+    scorer: Annotated[Scorer, Depends(get_scorer)],
+) -> ManualResult:
+    """Add a posting found elsewhere: pasted text, or a Greenhouse, Lever or Ashby job URL."""
+    try:
+        posting = build_posting(
+            client,
+            url=body.url,
+            title=body.title,
+            company=body.company,
+            location=body.location,
+            description=body.description,
+        )
+    except ManualPostingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"The job board answered {exc.response.status_code}: is the link still open?",
+        ) from exc
+    except httpx.HTTPError as exc:
+        detail = f"Could not reach the job board: {exc}"
+        raise HTTPException(status_code=502, detail=detail) from exc
+
+    row, created = add_posting(session, posting)
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    score_error = None
+    if body.score:
+        try:
+            scorer(session, row)
+        except Exception as exc:  # the posting stays saved; the error is shown to you
+            session.rollback()
+            score_error = f"{type(exc).__name__}: {exc}"
+    return ManualResult(
+        posting=to_summary(row, latest_score_of(session, row.id)),
+        created=created,
+        score_error=score_error,
+    )
 
 
 @router.get("/postings/{posting_id}")

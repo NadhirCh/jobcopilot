@@ -41,6 +41,8 @@ on your machine in git-ignored files. The repository only contains code and temp
    validated against a schema; a posting is re-scored only if its content or the prompt changes.
 6. **Review.** A web page lists the postings best score first, with the model's reasons and red flags.
    You mark each one interested, rejected or applied; JobCopilot never applies anywhere by itself.
+   A posting found elsewhere can be added by hand: paste its text, or give the link of a Greenhouse,
+   Lever or Ashby job page (fetched through their public API; no other site is scraped).
 7. **Draft** *(planned)*: for the postings you mark interested, JobCopilot drafts a cover letter using
    only facts from your profile.
 
@@ -196,8 +198,18 @@ red flags and the full description, then mark it:
 Keyboard: `j` / `k` to move, `i` interested, `r` rejected, `a` applied. Each posting shows its latest
 score; if the posting changed after it was scored, the page says so.
 
+**Add a posting found elsewhere** with **+ Add a posting**: paste its text (title, company and
+description), or give the link of a Greenhouse, Lever or Ashby job page. It can be scored right away.
+Adding the same posting twice, or one that the collection later finds, never creates a duplicate.
+From the terminal:
+
+```bash
+uv run python -m app.manual --url https://jobs.lever.co/<company>/<job-id> --score
+uv run python -m app.manual --title "Backend Engineer" --company "<Company>" --file posting.txt
+```
+
 The same data is available as a JSON API (`/api/postings`, `/api/postings/{id}`,
-`/api/postings/{id}/status`, `/api/stats`), documented at <http://localhost:8000/docs>.
+`/api/postings/{id}/status`, `/api/postings/manual`, `/api/stats`), documented at <http://localhost:8000/docs>.
 
 To query the database directly:
 
@@ -294,6 +306,7 @@ uv run alembic upgrade head
 | `app/db.py` | SQLAlchemy tables: `postings`, `scores`, `llm_calls` |
 | `app/sources/` | One client per source: Greenhouse, Lever, Ashby, France Travail |
 | `app/ingest.py` | Collection command: fetch, filter, deduplicate, store |
+| `app/manual.py` | Add a posting by hand: pasted text, or a Greenhouse / Lever / Ashby job URL |
 | `app/llm.py` | `call_llm`: the single entry point for LLM calls (Gemini or Claude), each one logged with its cost |
 | `app/profile.py` | Loads your profile and removes contact details before it is sent to the LLM |
 | `app/scoring.py` | Scoring prompt, output schema and the scoring command |
