@@ -212,7 +212,8 @@ async function select(id) {
   const listOf = (items, cls) => items.length
     ? el("ul", { class: cls }, ...items.map((t) => el("li", {}, t)))
     : el("div", { class: "meta" }, "None.");
-  $("#detail").replaceChildren(
+  // replaceChildren() would print a null child as the text "null": drop the absent parts.
+  $("#detail").replaceChildren(...[
     el("h2", {}, p.title),
     el("div", { class: "meta" },
       `${p.company} · ${p.location || "location not stated"} · ${p.source}` +
@@ -227,7 +228,7 @@ async function select(id) {
     el("h3", {}, "Why"), listOf(p.reasons, ""),
     el("h3", {}, "Red flags"), listOf(p.red_flags, "flags"),
     el("div", { class: "description" }, p.description),
-  );
+  ].filter((child) => child != null));
 }
 
 async function setStatus(id, status) {
