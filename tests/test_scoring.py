@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -134,3 +135,82 @@ def test_unscored_postings_tracks_content_changes(session: Session) -> None:
     add_posting(session, "acme/1", description="Python, now with Kubernetes")
     assert {p.source_id for p in scoring.unscored_postings(session)} == {"acme/1", "acme/2"}
     assert len(scoring.unscored_postings(session, limit=1)) == 1
+
+
+# ---------- Scoring runs ----------
+
+
+class QuotaError(Exception):
+    code = 429
+
+
+class FailingBackend(FakeBackend):
+    """Raises the given errors, one per call, then answers normally."""
+
+    def __init__(self, errors: list[Exception]) -> None:
+        super().__init__(json.dumps(GOOD_OUTPUT))
+        self.errors = errors
+
+    def generate(self, **kwargs: Any) -> LLMResponse:
+        if self.errors:
+            self.prompts.append(kwargs["prompt"])
+            raise self.errors.pop(0)
+        return super().generate(**kwargs)
+
+
+def postings_for_run(session: Session, count: int) -> list[PostingRow]:
+    return [add_posting(session, f"acme/{n}") for n in range(count)]
+
+
+def test_score_many_waits_between_calls(session: Session) -> None:
+    waits: list[float] = []
+    result = scoring.score_many(
+        session,
+        postings_for_run(session, 3),
+        "tracks: {}\n",
+        FakeBackend(json.dumps(GOOD_OUTPUT)),
+        delay=2.5,
+        sleep=waits.append,
+        report=lambda _: None,
+    )
+    assert (result.done, result.failures, result.stopped) == (3, 0, None)
+    assert waits == [2.5, 2.5]  # not before the first call
+
+
+def test_score_many_stops_at_once_on_quota(session: Session) -> None:
+    backend = FailingBackend([QuotaError("429 RESOURCE_EXHAUSTED")])
+    result = scoring.score_many(
+        session, postings_for_run(session, 3), "tracks: {}\n", backend, report=lambda _: None
+    )
+    assert (result.done, result.failures) == (0, 1)
+    assert result.stopped is not None and "Quota" in result.stopped
+    assert len(backend.prompts) == 1  # no more paid calls after the quota error
+    assert session.scalars(select(LLMCall)).one().error  # the failure is still logged
+
+
+def test_score_many_skips_one_failure_and_stops_after_three(session: Session) -> None:
+    one_failure = FailingBackend([ValueError("boom")])
+    result = scoring.score_many(
+        session, postings_for_run(session, 3), "tracks: {}\n", one_failure, report=lambda _: None
+    )
+    assert (result.done, result.failures, result.stopped) == (2, 1, None)
+
+    errors: list[Exception] = [ValueError("boom") for _ in range(5)]
+    three_in_a_row = FailingBackend(errors)
+    result = scoring.score_many(
+        session,
+        postings_for_run(session, 6)[3:],
+        "tracks: {}\n",
+        three_in_a_row,
+        report=lambda _: None,
+    )
+    assert (result.done, result.failures) == (0, 3)
+    assert result.stopped is not None and "3 failures" in result.stopped
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [(QuotaError(), True), (ValueError("429 RESOURCE_EXHAUSTED"), True), (ValueError("x"), False)],
+)
+def test_is_quota_error(exc: Exception, expected: bool) -> None:
+    assert scoring.is_quota_error(exc) is expected

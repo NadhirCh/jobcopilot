@@ -5,15 +5,20 @@ Usage:
     uv run python -m app.scoring --limit 20           # score 20 unscored postings (the default)
     uv run python -m app.scoring --company Stripe     # only one company's postings
     uv run python -m app.scoring --all                # every unscored posting
+    uv run python -m app.scoring --all --delay 4      # wait 4 s between calls (rate limits)
 """
 
 import argparse
 import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exists, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
@@ -174,12 +179,76 @@ def estimate_cost(postings: list[PostingRow], profile_yaml: str) -> Decimal | No
     return cost_usd(model, input_tokens, ESTIMATED_OUTPUT_TOKENS * len(postings))
 
 
+MAX_CONSECUTIVE_FAILURES = 3
+
+
+def is_quota_error(exc: BaseException) -> bool:
+    """A rate limit or an exhausted quota (HTTP 429), after the SDK's own retries."""
+    for attribute in ("code", "status_code"):
+        if getattr(exc, attribute, None) == 429:
+            return True
+    return "RESOURCE_EXHAUSTED" in str(exc)
+
+
+@dataclass
+class RunResult:
+    done: int = 0
+    failures: int = 0
+    cost: Decimal = Decimal(0)
+    stopped: str | None = None  # why the run stopped early, if it did
+
+
+def score_many(
+    session: Session,
+    postings: list[PostingRow],
+    profile_yaml: str,
+    backend: LLMBackend,
+    *,
+    delay: float = 0.0,
+    sleep: Callable[[float], None] = time.sleep,
+    report: Callable[[str], None] = print,
+) -> RunResult:
+    """Score postings one by one. Each score is saved at once, so a stopped run can resume."""
+    result = RunResult()
+    consecutive_failures = 0
+    for index, posting in enumerate(postings):
+        if index and delay:
+            sleep(delay)
+        try:
+            row = score_posting(session, posting, profile_yaml, backend)
+        except Exception as exc:
+            session.rollback()
+            result.failures += 1
+            consecutive_failures += 1
+            report(f"  FAILED  {posting.company} | {posting.title}: {exc}")
+            if is_quota_error(exc):
+                result.stopped = "Quota or rate limit reached: rerun later, or use --delay."
+                break
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                result.stopped = (
+                    f"Stopping after {MAX_CONSECUTIVE_FAILURES} failures in a row "
+                    "(check the key, model or quota)."
+                )
+                break
+            continue
+        consecutive_failures = 0
+        result.done += 1
+        call = session.get(LLMCall, row.llm_call_id)
+        if call is not None and call.cost_usd is not None:
+            result.cost += call.cost_usd
+        report(f"  {row.score:3d} {row.decision:5s}  {posting.company} | {posting.title}")
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Score collected postings against your profile.")
     parser.add_argument("--limit", type=int, default=20, help="Postings to score (default 20).")
     parser.add_argument("--all", action="store_true", help="Score every unscored posting.")
     parser.add_argument("--company", help="Only this company's postings (name as stored).")
     parser.add_argument("--dry-run", action="store_true", help="Show count and estimated cost.")
+    parser.add_argument(
+        "--delay", type=float, default=0.0, help="Seconds to wait between calls (rate limits)."
+    )
     args = parser.parse_args()
 
     try:
@@ -190,9 +259,13 @@ def main() -> int:
 
     settings = get_settings()
     with sessionmaker(get_engine())() as session:
-        postings = unscored_postings(
-            session, company=args.company, limit=None if args.all else args.limit
-        )
+        try:
+            postings = unscored_postings(
+                session, company=args.company, limit=None if args.all else args.limit
+            )
+        except OperationalError:
+            print("Cannot reach the database: start it with `docker compose up -d db`.")
+            return 1
         estimate = estimate_cost(postings, profile_yaml)
         estimate_text = f"~${estimate:.4f}" if estimate is not None else "unknown (no price)"
         print(
@@ -208,29 +281,12 @@ def main() -> int:
             print(f"LLM setup problem: {exc}")
             return 1
 
-        done, failures, consecutive_failures = 0, 0, 0
-        total_cost = Decimal(0)
-        for posting in postings:
-            try:
-                row = score_posting(session, posting, profile_yaml, backend)
-            except Exception as exc:
-                session.rollback()
-                failures += 1
-                consecutive_failures += 1
-                print(f"  FAILED  {posting.company} | {posting.title}: {exc}")
-                if consecutive_failures >= 3:
-                    print("Stopping after 3 failures in a row (check the key, model or quota).")
-                    break
-                continue
-            consecutive_failures = 0
-            done += 1
-            call = session.get(LLMCall, row.llm_call_id)
-            if call is not None and call.cost_usd is not None:
-                total_cost += call.cost_usd
-            print(f"  {row.score:3d} {row.decision:5s}  {posting.company} | {posting.title}")
+        result = score_many(session, postings, profile_yaml, backend, delay=args.delay)
 
-    print(f"\nScored: {done} | failed: {failures} | cost: ${total_cost:.4f}")
-    return 0
+    if result.stopped:
+        print(result.stopped)
+    print(f"\nScored: {result.done} | failed: {result.failures} | cost: ${result.cost:.4f}")
+    return 1 if result.stopped else 0
 
 
 if __name__ == "__main__":

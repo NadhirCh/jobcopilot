@@ -102,11 +102,14 @@ uv run python -m app.scoring --dry-run           # how many postings, estimated 
 uv run python -m app.scoring --limit 20          # score 20 postings (the default)
 uv run python -m app.scoring --company Stripe    # one company, by its name
 uv run python -m app.scoring --all               # every posting not scored yet
+uv run python -m app.scoring --all --delay 4     # wait 4 s between calls (free-tier rate limits)
 ```
 
 Each line shows the fit score, the decision and the posting. Start small (`--limit 5`), read the
 results, then score the rest. Each score is saved as soon as it is made, so an interrupted run picks
-up where it stopped. After 3 failures in a row the command stops, to protect your quota. A posting is
+up where it stopped. The command stops at once when the provider reports a quota or rate limit
+(HTTP 429), and after 3 failures in a row otherwise; every failed call is still logged in
+`llm_calls`. If the database is not running, it says so before making any LLM call. A posting is
 scored again only if its content or the prompt version changes.
 
 ## Review

@@ -107,7 +107,9 @@ def get_engine() -> Engine:
     if url in ("sqlite://", "sqlite:///:memory:"):
         # In-memory SQLite (tests): one shared connection, usable from the API's worker thread.
         return create_engine(url, connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    return create_engine(url, pool_pre_ping=True)
+    # Fail in seconds, not minutes, when the database is not running.
+    connect_args = {"connect_timeout": 5} if url.startswith("postgresql") else {}
+    return create_engine(url, pool_pre_ping=True, connect_args=connect_args)
 
 
 def get_session() -> Iterator[Session]:
