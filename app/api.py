@@ -1,4 +1,4 @@
-"""Review API: list scored postings, read one, and record your own decision on it."""
+"""Review API: list scored postings, read one, record your own decision, draft a cover letter."""
 
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -10,7 +10,8 @@ from pydantic import BaseModel
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.db import PostingRow, ScoreRow, get_session
+from app.db import LetterRow, PostingRow, ScoreRow, get_session
+from app.letters import NotInterestedError, latest_letter, save_edits, write_letter
 from app.llm import default_backend
 from app.manual import ManualPostingError, add_posting, build_posting
 from app.profile import load_profile, profile_for_llm
@@ -23,6 +24,7 @@ Status = Literal["new", "interested", "rejected", "applied"]
 DecisionFilter = Literal["apply", "maybe", "skip", "unscored"]
 SessionDep = Annotated[Session, Depends(get_session)]
 Scorer = Callable[[Session, PostingRow], ScoreRow]
+LetterWriter = Callable[[Session, PostingRow], LetterRow]
 
 
 def get_http_client() -> Iterator[httpx.Client]:
@@ -37,6 +39,15 @@ def get_scorer() -> Scorer:
         return score_posting(session, posting, profile_for_llm(load_profile()), default_backend())
 
     return scorer
+
+
+def get_letter_writer() -> LetterWriter:
+    """Drafts a letter with your profile and the configured LLM (replaced in tests)."""
+
+    def writer(session: Session, posting: PostingRow) -> LetterRow:
+        return write_letter(session, posting, load_profile(), default_backend())
+
+    return writer
 
 
 class PostingSummary(BaseModel):
@@ -95,6 +106,46 @@ class Stats(BaseModel):
     postings: int
     by_decision: dict[str, int]
     by_status: dict[str, int]
+
+
+class Letter(BaseModel):
+    id: str
+    posting_id: str
+    body: str  # your edited version if you saved one, else the draft
+    draft: str  # the draft as written
+    edited: bool
+    language: str
+    track: str | None
+    issues: list[str]
+    claims: list[dict[str, str]]
+    prompt_version: str
+    model: str
+    created_at: datetime
+    updated_at: datetime | None
+    posting_changed: bool  # the posting was edited after the letter was drafted
+
+
+class LetterEdit(BaseModel):
+    body: str
+
+
+def to_letter(letter: LetterRow, posting: PostingRow) -> Letter:
+    return Letter(
+        id=letter.id,
+        posting_id=letter.posting_id,
+        body=letter.edited_body if letter.edited_body is not None else letter.body,
+        draft=letter.body,
+        edited=letter.edited_body is not None,
+        language=letter.language,
+        track=letter.track,
+        issues=letter.issues,
+        claims=letter.claims,
+        prompt_version=letter.prompt_version,
+        model=letter.model,
+        created_at=letter.created_at,
+        updated_at=letter.updated_at,
+        posting_changed=letter.content_hash != posting.content_hash,
+    )
 
 
 def latest_scores() -> Select[ScoreRow]:
@@ -253,6 +304,45 @@ def update_status(posting_id: str, update: StatusUpdate, session: SessionDep) ->
     posting.status_updated_at = datetime.now(UTC)
     session.commit()
     return to_summary(posting, latest_score_of(session, posting_id))
+
+
+@router.get("/postings/{posting_id}/letter")
+def read_letter(posting_id: str, session: SessionDep) -> Letter:
+    posting = get_posting(session, posting_id)
+    letter = latest_letter(session, posting_id)
+    if letter is None:
+        raise HTTPException(status_code=404, detail="No letter for this posting yet")
+    return to_letter(letter, posting)
+
+
+@router.post("/postings/{posting_id}/letter", status_code=status.HTTP_201_CREATED)
+def draft_letter(
+    posting_id: str,
+    session: SessionDep,
+    writer: Annotated[LetterWriter, Depends(get_letter_writer)],
+) -> Letter:
+    """Draft a new letter (one LLM call). Only for postings you marked interested."""
+    posting = get_posting(session, posting_id)
+    try:
+        letter = writer(session, posting)
+    except NotInterestedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:  # the failed call is logged in llm_calls
+        session.rollback()
+        raise HTTPException(
+            status_code=502, detail=f"Drafting failed: {type(exc).__name__}: {exc}"
+        ) from exc
+    return to_letter(letter, posting)
+
+
+@router.put("/postings/{posting_id}/letter")
+def edit_letter(posting_id: str, edit: LetterEdit, session: SessionDep) -> Letter:
+    """Save your edits on the latest draft (the draft itself is kept)."""
+    posting = get_posting(session, posting_id)
+    letter = latest_letter(session, posting_id)
+    if letter is None:
+        raise HTTPException(status_code=404, detail="No letter for this posting yet")
+    return to_letter(save_edits(session, letter, edit.body), posting)
 
 
 @router.get("/stats")

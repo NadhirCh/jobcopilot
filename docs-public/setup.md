@@ -9,6 +9,7 @@ The [README](../README.md) has the quick start. This page covers every command a
 - [Score](#score)
 - [Review](#review)
 - [Add a posting by hand](#add-a-posting-by-hand)
+- [Draft a cover letter](#draft-a-cover-letter)
 - [Query the database](#query-the-database)
 - [Develop](#develop)
 
@@ -143,6 +144,32 @@ uv run python -m app.manual --title "Backend Engineer" --company "<Company>" --f
 
 Only those three job boards are fetched, through their public APIs. Any other site needs the pasted
 text: JobCopilot does not scrape web pages and never logs in anywhere.
+
+## Draft a cover letter
+
+Mark a posting **interested** (`i` on the review page), then use **Draft a cover letter** in its
+detail panel: one LLM call, about $0.003. The draft appears in an editable text box, with
+**Save edits** and **Copy**; **Redraft** writes a new one (earlier drafts are kept in the
+database).
+
+How the draft stays honest:
+
+- It is written only from your profile and the posting, in the posting's language, framed by the
+  track that matched the posting best when it was scored.
+- The model lists every fact about you that it used, with an exact quote from your profile. After
+  the call, each quote is looked up in your profile, and each number in the letter is looked up in
+  your profile and the posting. Anything not found appears under **Check before sending**.
+- Your name, email and phone are never sent to the model: they are added locally as the signature.
+
+From the terminal:
+
+```bash
+uv run python -m app.letters --posting <posting id>        # draft one letter and print it
+uv run python -m app.letters --all-interested --dry-run    # how many letters, estimated cost
+uv run python -m app.letters --all-interested              # every interested posting without one
+```
+
+A letter is never sent anywhere: copy it, read it, edit it, and apply yourself.
 
 ## Query the database
 

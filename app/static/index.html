@@ -65,6 +65,9 @@
   #add-form .or { margin: 14px 0 0; color: var(--muted); font-size: 12px; text-transform: uppercase; }
   .error { color: #b42318; margin-top: 8px; white-space: pre-wrap; }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #letter textarea { width: 100%; min-height: 360px; padding: 10px; border: 1px solid var(--line);
+                     border-radius: 6px; font: inherit; font-size: 13px; line-height: 1.5;
+                     resize: vertical; }
   kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px;
         font-size: 11px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } #detail { position: static; } }
@@ -209,6 +212,8 @@ async function select(id) {
       onclick: () => setStatus(p.id, status),
     }, status === "new" ? "reset" : status));
   }
+  const letterBox = el("div", { id: "letter" });
+  loadLetter(p, letterBox).catch((e) => letterBox.replaceChildren(el("div", { class: "error" }, e.message)));
   const listOf = (items, cls) => items.length
     ? el("ul", { class: cls }, ...items.map((t) => el("li", {}, t)))
     : el("div", { class: "meta" }, "None.");
@@ -227,7 +232,75 @@ async function select(id) {
     p.url ? el("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open the original posting ↗") : null,
     el("h3", {}, "Why"), listOf(p.reasons, ""),
     el("h3", {}, "Red flags"), listOf(p.red_flags, "flags"),
+    letterBox,
     el("div", { class: "description" }, p.description),
+  ].filter((child) => child != null));
+}
+
+async function loadLetter(p, box) {
+  const response = await fetch(`/api/postings/${encodeURIComponent(p.id)}/letter`);
+  if (response.status !== 404 && !response.ok) throw new Error(`${response.status} ${await response.text()}`);
+  renderLetter(p, box, response.status === 404 ? null : await response.json());
+}
+
+function renderLetter(p, box, letter) {
+  if (state.selected !== p.id) return;
+  const error = el("div", { class: "error" });
+  const draftButton = el("button", { type: "button", class: letter ? "" : "primary" },
+    letter ? "Redraft" : "Draft a cover letter (one LLM call, about $0.003)");
+  draftButton.onclick = async () => {
+    draftButton.disabled = true;
+    draftButton.textContent = "Drafting…";
+    error.textContent = "";
+    try {
+      const response = await fetch(`/api/postings/${encodeURIComponent(p.id)}/letter`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : `Error ${response.status}`);
+      renderLetter(p, box, result);
+    } catch (e) {
+      error.textContent = e.message;
+      draftButton.disabled = false;
+      draftButton.textContent = letter ? "Redraft" : "Draft a cover letter";
+    }
+  };
+  if (!letter) {
+    box.replaceChildren(el("h3", {}, "Cover letter"), p.status === "interested"
+      ? el("div", {}, draftButton, error)
+      : el("div", { class: "meta" }, "Mark this posting interested (i) to draft a cover letter."));
+    return;
+  }
+  const text = el("textarea", { "aria-label": "Cover letter" });
+  text.value = letter.body;
+  const saved = el("span", { class: "meta" });
+  const save = el("button", { type: "button" }, "Save edits");
+  save.onclick = async () => {
+    error.textContent = "";
+    try {
+      const result = await api(`/api/postings/${encodeURIComponent(p.id)}/letter`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: text.value }),
+      });
+      saved.textContent = `Saved ${new Date(result.updated_at).toLocaleTimeString()}`;
+    } catch (e) { error.textContent = e.message; }
+  };
+  const copy = el("button", { type: "button" }, "Copy");
+  copy.onclick = async () => {
+    await navigator.clipboard.writeText(text.value);
+    saved.textContent = "Copied to the clipboard";
+  };
+  const drafted = new Date(letter.created_at).toLocaleDateString();
+  box.replaceChildren(...[
+    el("h3", {}, "Cover letter"),
+    el("div", { class: "meta" },
+      `Drafted ${drafted} · ${letter.language} · track ${letter.track || "?"} · prompt ${letter.prompt_version}` +
+      (letter.edited ? " · edited by you" : "")),
+    letter.posting_changed ? el("div", { class: "warn" }, "The posting changed after this letter was drafted.") : null,
+    letter.issues.length
+      ? el("div", {}, el("div", { class: "warn" }, "Check before sending:"),
+          el("ul", { class: "flags" }, ...letter.issues.map((t) => el("li", {}, t))))
+      : el("div", { class: "meta" }, "Every fact it uses was found in your profile."),
+    text,
+    el("div", { class: "actions" }, save, copy, p.status === "interested" ? draftButton : null, saved),
+    error,
   ].filter((child) => child != null));
 }
 

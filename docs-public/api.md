@@ -14,6 +14,9 @@ the most recent one wins. `score_outdated` is `true` when the posting changed af
 | `GET` | `/api/postings/{id}` | One posting, with its full description |
 | `POST` | `/api/postings/{id}/status` | Record your decision: `{"status": "interested"}` |
 | `POST` | `/api/postings/manual` | Add a posting by hand (pasted text or a job-board URL) |
+| `GET` | `/api/postings/{id}/letter` | The latest cover letter draft (`404` if none) |
+| `POST` | `/api/postings/{id}/letter` | Draft a new cover letter: one LLM call, only for postings marked interested |
+| `PUT` | `/api/postings/{id}/letter` | Save your edits on the latest draft: `{"body": "..."}` |
 | `GET` | `/api/stats` | Counts per decision and per status |
 | `GET` | `/health` | `{"status": "ok"}` |
 
@@ -57,3 +60,20 @@ location, URL, source and status, plus `score`, `decision`, `track`, `reasons`, 
 | `200` | Already known: same body, `"created": false` |
 | `422` | Missing fields, an unsupported URL without text, or a job no longer on its Ashby board |
 | `502` | The job board could not be reached or answered with an error (for example a closed Greenhouse or Lever job) |
+
+### Cover letters
+
+`POST /api/postings/{id}/letter` answers `201` with the letter, `409` if the posting is not marked
+interested (no LLM call is made), `404` if the posting does not exist, and `502` if the model call
+or its answer failed (the call is still logged in `llm_calls`).
+
+A letter has:
+
+| Field | Meaning |
+|---|---|
+| `body` | Your edited version if you saved one, else the draft |
+| `draft` / `edited` | The draft as written, and whether you saved edits |
+| `language`, `track`, `prompt_version`, `model` | How it was written |
+| `claims` | Each fact about you that the letter uses, with its quote from your profile |
+| `issues` | Quotes or numbers that could not be found in your profile or the posting: check them |
+| `posting_changed` | `true` if the posting was edited after the letter was drafted |

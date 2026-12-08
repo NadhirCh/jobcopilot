@@ -11,6 +11,8 @@
   employment service, without duplicates.
 - **Scores** each one against your profile with an LLM: a fit score, a decision, the reasons and the
   red flags.
+- **Drafts a cover letter** for the postings you mark interested, using only facts from your profile,
+  and flags anything it cannot trace back to it.
 - **Keeps you in charge:** you review the ranked list and decide. It never applies anywhere on its own.
 
 ![The review page: postings ranked by fit, with the model's reasons and red flags](docs-public/images/review-page.png)
@@ -64,7 +66,8 @@ flowchart LR
     profile --> scoring
     scoring --> db
     db --> review["Review page: you decide"]
-    review -.-> letter["Cover letter draft, planned"]
+    review --> letter["Cover letter draft, grounding check"]
+    profile --> letter
     scoring -. every call logged with its cost .-> llm[(llm_calls)]
 ```
 
@@ -78,8 +81,11 @@ flowchart LR
    fit (0-100), decision (`apply` / `maybe` / `skip`), best matching track, reasons and red flags.
 4. **Review.** A web page lists postings best score first. You mark each one interested, rejected or
    applied. A posting found elsewhere can be added by pasting its text or its job-board link.
-5. **Draft** *(planned).* For the postings you mark interested, draft a cover letter that uses only
-   facts from your profile.
+5. **Draft.** For a posting you mark interested, the LLM drafts a cover letter in the posting's
+   language and lists every profile fact it used, each with an exact quote. Quotes and numbers that
+   cannot be found in your profile (or the posting) are shown as warnings. Your name, email and
+   phone are added locally as the signature: they are never sent to the model. You edit the draft
+   and send it yourself.
 
 ## Design decisions
 
@@ -96,6 +102,9 @@ flowchart LR
   Claude) interchangeable and easy to fake in tests.
 - **Public APIs only, no scraping.** Job boards are read through the public APIs of Greenhouse, Lever
   and Ashby. Any other posting is added by pasting its text. Nothing logs in anywhere.
+- **Grounded letters, checked by code.** "Use only facts from the profile" is a prompt rule, so
+  it is also checked after the call: the model must quote the profile for every fact it uses, and
+  the quotes are looked up. A letter with an invented fact is not blocked, but it is flagged.
 - **A copilot, not an autopilot.** Applying stays a human action: the tool ranks, explains and drafts,
   and the user decides.
 - **Plain HTML for the review page.** One file, no build step and no framework: the page is a thin
@@ -155,13 +164,14 @@ Then open <http://localhost:8000> to review your matches.
 | `app/config.py` | Settings from environment variables and `.env` (pydantic-settings) |
 | `app/user_config.py` | Loads `companies.yaml` and `search.yaml`; location and title filters |
 | `app/models.py` | Domain models: `Posting`, `Score` |
-| `app/db.py` | SQLAlchemy tables: `postings`, `scores`, `llm_calls` |
+| `app/db.py` | SQLAlchemy tables: `postings`, `scores`, `letters`, `llm_calls` |
 | `app/sources/` | One client per source: Greenhouse, Lever, Ashby, France Travail |
 | `app/ingest.py` | Collection command: fetch, filter, deduplicate, store |
 | `app/manual.py` | Add a posting by hand: pasted text, or a Greenhouse / Lever / Ashby job URL |
 | `app/llm.py` | `call_llm`: the single entry point for LLM calls, each one logged with its cost |
 | `app/profile.py` | Loads the profile and removes contact details before it is sent to the LLM |
 | `app/scoring.py` | Scoring prompt, output schema and the scoring command |
+| `app/letters.py` | Cover letter prompt, grounding check, local signature and the letters command |
 | `app/gold.py` | Loads the gold set, validates labels, freezes the dev/test split |
 | `app/evaluate.py` | Scores the gold set and reports accuracy, confusion matrix, costly mistakes, cost and latency |
 | `migrations/` | Alembic database migrations |

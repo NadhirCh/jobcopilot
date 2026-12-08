@@ -101,6 +101,31 @@ class ScoreRow(Base):
     )
 
 
+class LetterRow(Base):
+    """A draft cover letter for a posting you marked interested. Each draft is kept."""
+
+    __tablename__ = "letters"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    posting_id: Mapped[str] = mapped_column(
+        ForeignKey("postings.id", ondelete="CASCADE"), index=True
+    )
+    content_hash: Mapped[str] = mapped_column(String(64))  # the posting version it was written for
+    prompt_version: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(100))
+    track: Mapped[str | None] = mapped_column(String(100))
+    language: Mapped[str] = mapped_column(String(10))
+    body: Mapped[str] = mapped_column(Text)  # the draft as written, with your signature added
+    edited_body: Mapped[str | None] = mapped_column(Text)  # your own edits, if any
+    claims: Mapped[list[dict[str, str]]] = mapped_column(JSON)  # facts used, with profile quotes
+    issues: Mapped[list[str]] = mapped_column(JSON)  # grounding problems found after writing
+    llm_call_id: Mapped[str | None] = mapped_column(ForeignKey("llm_calls.id"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 @lru_cache
 def get_engine() -> Engine:
     url = get_settings().database_url
