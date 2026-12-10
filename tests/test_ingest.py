@@ -65,7 +65,6 @@ def test_run_filters_and_reports_errors(session: Session) -> None:
     client = httpx.Client(transport=httpx.MockTransport(handler))
     stats = ingest.run(session, client, companies=companies, search=search)
 
-    # France Travail is disabled by default, so only the two Lever boards are read.
     assert (stats.fetched, stats.kept, stats.new) == (2, 1, 1)
     assert len(stats.errors) == 1 and "Broken" in stats.errors[0]
 

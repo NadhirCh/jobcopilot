@@ -18,10 +18,3 @@ titles:
   include: [engineer*, develop*, software, backend, fullstack, full-stack, data, ML, AI]
   # Drop postings whose title mentions one of these, even if they match `include`.
   exclude: [intern*, sales, account executive, recruiter]
-
-# France Travail, the French public employment service (optional, needs API credentials in .env).
-france_travail:
-  enabled: false
-  keywords: [python, développeur backend, data engineer]
-  # Region code (INSEE), e.g. "11" = Île-de-France. Leave empty to search all of France.
-  region: "11"

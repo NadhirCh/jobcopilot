@@ -47,9 +47,6 @@ class Settings(BaseSettings):
     score_limit_per_run: int = 50
     score_delay: float = 0.0
 
-    france_travail_client_id: str = ""
-    france_travail_client_secret: SecretStr = SecretStr("")
-
     @field_validator("letter_provider", mode="before")
     @classmethod
     def _empty_is_unset(cls, value: object) -> object:

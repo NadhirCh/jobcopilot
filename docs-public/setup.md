@@ -42,8 +42,8 @@ cp .env.example .env                                     # API keys
 |---|---|
 | `config/profile.yaml` | Your experience, skills, education, the kinds of roles you want (*tracks*), locations, contract types, minimum salary and dealbreakers. It is the only source of truth about you: cover letters will never claim anything that is not in it. |
 | `config/companies.yaml` | The companies to follow, with their job board (`greenhouse`, `lever` or `ashby`) and board token. The template explains how to find a token. |
-| `config/search.yaml` | Your **domain**: accepted locations, remote regions, job-title keywords to include or exclude, and (optionally) France Travail keywords and region. |
-| `.env` | The LLM key (`GOOGLE_API_KEY` by default, or `GROQ_API_KEY`) and, optionally, France Travail API credentials. |
+| `config/search.yaml` | Your **domain**: accepted locations, remote regions and job-title keywords to include or exclude. |
+| `.env` | The LLM key (`GOOGLE_API_KEY` by default, or `GROQ_API_KEY`). |
 
 **Matching rules in `search.yaml`:** terms are case-insensitive whole words (`data` matches
 "Data Engineer" but not "Database"); end a term with `*` to match any ending (`develop*` matches
@@ -71,10 +71,6 @@ LETTER_PROVIDER=groq
 
 Both keys must then be in `.env`. Without `LETTER_PROVIDER`, letters use `LLM_PROVIDER` and
 `LLM_MODEL`.
-
-**France Travail is optional.** Create an application on [francetravail.io](https://francetravail.io),
-subscribe it to the *Offres d'emploi v2* API, put its credentials in `.env` and set
-`france_travail.enabled: true` in `config/search.yaml`.
 
 ## Run
 
@@ -141,10 +137,10 @@ them, and writes the daily list. Nothing has to be run by hand.
 - **Settings** in `.env`: `COLLECT_EVERY_HOURS` (default 6), `SCORE_LIMIT_PER_RUN` (50),
   `SCORE_DELAY` (seconds between LLM calls, 0).
 - **Is it working?** The review page header shows the last collection ("Last collection today
-  08:00: 12 new, 12 scored") and any problem in orange, such as a missing key or a reached quota.
-  Details: `docker compose logs -f worker`. Each run is also a row of the `runs` table.
+  08:00: 12 new, 12 scored"). Problems, such as a missing key or a reached quota, are in the
+  worker log: `docker compose logs -f worker`. Each run is also a row of the `runs` table.
 - The worker reads only `.env`, not your Windows environment variables: the LLM key it uses
-  (`GOOGLE_API_KEY`, `GROQ_API_KEY`) and the France Travail credentials must be in `.env`.
+  (`GOOGLE_API_KEY` or `GROQ_API_KEY`) must be in `.env`.
 - It runs while Docker runs. If the computer was off, the next start runs a collection at once
   when one is due.
 - `uv run python -m app.ingest` also scores what it collects (`--no-score` to skip), and

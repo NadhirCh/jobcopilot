@@ -231,8 +231,8 @@ function renderLastRun(run) {
     ? `Last collection ${today ? "today" : when.toLocaleDateString()} ${time}: ${run.new} new, ` +
       `${run.scored} scored` + (run.unscored_left ? `, ${run.unscored_left} waiting` : "")
     : `Collection running since ${time}…`;
-  // The problem text comes from the server: inserted as text, never as HTML.
-  box.replaceChildren(text, run.problem ? el("span", { class: "warn" }, ` · ${run.problem}`) : "");
+  // Problems (a refused source, a missing key) stay in the worker log, not on the page.
+  box.replaceChildren(text);
 }
 
 // pinned: a posting opened from the URL stays open even if the filters do not list it.

@@ -7,15 +7,15 @@
 
 **A personal job-search assistant that reads every posting so you only read the right ones.**
 
-- **Collects** postings from company job boards (Greenhouse, Lever, Ashby) and the French public
-  employment service, without duplicates.
+- **Collects** postings from the public job boards of the companies you follow (Greenhouse, Lever,
+  Ashby), without duplicates, every few hours on its own.
 - **Scores** each one against your profile: an LLM reads the posting and extracts facts, then
   explicit rules decide (`apply` / `maybe` / `skip`), with a fit score and the rules that fired.
 - **Drafts a cover letter** for the postings you mark interested, using only facts from your profile,
   and flags anything it cannot trace back to it.
 - **Keeps you in charge:** you review the ranked list and decide. It never applies anywhere on its own.
 
-![The review page: postings ranked by fit, with the model's reasons and red flags](docs-public/images/review-page.png)
+![The review page: postings ranked by fit, with the reasons and the decision rules that fired](docs-public/images/review-page.png)
 
 <sub>Screenshot with fictional companies and postings.</sub>
 
@@ -27,7 +27,7 @@ Scoring quality is measured against hand-labeled postings, never guessed: 30 rea
 labeled before any model saw them, then split once into a dev set (20, to improve the prompt) and a
 frozen test set (10, looked at only at milestones).
 
-| Prompt | Dev accuracy | Main change |
+| Version | Dev accuracy | Main change |
 |---|---|---|
 | v1 | 65% | First prompt |
 | v2 | 70% | Profile preferences applied strictly; role family checked first |
@@ -40,8 +40,13 @@ frozen test set (10, looked at only at milestones).
 (v4: 80% on the same labels).
 
 Versions are chosen by a rule fixed *before* the run: fewest good postings wrongly skipped, because a
-wrongly skipped job is gone for good, while a wrong `maybe` costs a minute of reading. The protocol, the full report and the lessons (including a
-case of prompt overfitting caught by the test set) are in [docs-public/evaluation.md](docs-public/evaluation.md).
+wrongly skipped job is gone for good, while a wrong `maybe` costs a minute of reading.
+
+**Read these numbers with care:** 10 test postings means one posting moves accuracy by 10 points,
+and three labels were updated for v5 when the years-of-experience rule was set (from the posting
+texts, not from model output; v4 is re-graded with the same labels). The protocol, the label
+change, the full report and the lessons (including a case of prompt overfitting caught by the test
+set) are in [docs-public/evaluation.md](docs-public/evaluation.md).
 
 ## How it works
 
@@ -56,25 +61,26 @@ flowchart LR
         gh[Greenhouse]
         lv[Lever]
         ab[Ashby]
-        ft[France Travail]
     end
     companies --> ingest
     search --> ingest
     sources --> ingest["Collect: normalize, filter, deduplicate"]
     manual["Add by hand: pasted text or job URL"] --> db
     ingest --> db[(PostgreSQL)]
-    db --> scoring["LLM scoring: score, decision, reasons, red flags"]
+    db --> scoring["LLM: extract facts"]
     profile --> scoring
-    scoring --> db
+    scoring --> rules["Rules in code: decision, fit, rules fired"]
+    profile --> rules
+    rules --> db
+    worker["Worker, every 6 h"] -. runs .-> ingest
     db --> review["Review page: you decide"]
     review --> letter["Cover letter draft, grounding check"]
     profile --> letter
     scoring -. every call logged .-> llm[(llm_calls)]
 ```
 
-1. **Collect.** For each company you follow, read its public job board; optionally search France
-   Travail by keywords. Each source is converted to one `Posting` model (HTML cleaned to text, contract
-   and salary pulled out when available).
+1. **Collect.** For each company you follow, read its public job board. Each source is converted to
+   one `Posting` model (HTML cleaned to text, contract and salary pulled out when available).
 2. **Filter and store.** Keep postings in your locations and with relevant titles, so no LLM call is
    spent on irrelevant jobs. Stable ids and content fingerprints mean re-running inserts new
    postings, updates edited ones and leaves the rest alone.
@@ -177,7 +183,7 @@ Then open <http://localhost:8000> to review your matches.
 | `app/user_config.py` | Loads `companies.yaml` and `search.yaml`; location and title filters |
 | `app/models.py` | Domain models: `Posting`, `Score` |
 | `app/db.py` | SQLAlchemy tables: `postings`, `scores`, `letters`, `llm_calls`, `runs` |
-| `app/sources/` | One client per source: Greenhouse, Lever, Ashby, France Travail |
+| `app/sources/` | One client per source: Greenhouse, Lever, Ashby |
 | `app/ingest.py` | Collection command: fetch, filter, deduplicate, store |
 | `app/daily.py` | The daily list: collect, score the new postings, print and save the day's best |
 | `app/worker.py` | Background worker: collects and scores on a schedule, each run logged in `runs` |
@@ -205,6 +211,17 @@ Then open <http://localhost:8000> to review your matches.
   GitHub) are removed from the profile first.
 - **Gemini free tier:** Google states that free-tier data may be used to improve its products. Use a
   paid-tier key if you do not want your profile used that way.
+
+## Limitations
+
+- **Small gold set.** 30 labeled postings is enough to catch big mistakes, not to measure small
+  gains. Labeling more is the next step for quality.
+- **Coverage depends on your list.** Only companies listed in `config/companies.yaml` are read, and
+  only if they use Greenhouse, Lever or Ashby. Other postings can be added by hand.
+- **One user, one machine.** No accounts and no authentication: the page is meant for localhost or
+  a private network.
+- **Rules are tuned for one profile.** The thresholds (for example `max_years_above`) live in the
+  profile, but the rule set itself reflects one candidate's way of deciding.
 
 ## License
 

@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field, HttpUrl
 
 
 class Source(StrEnum):
-    FRANCE_TRAVAIL = "france_travail"
     GREENHOUSE = "greenhouse"
     LEVER = "lever"
     ASHBY = "ashby"

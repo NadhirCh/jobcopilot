@@ -1,13 +1,12 @@
-"""Parsing of ATS and France Travail responses, on fake responses (no network)."""
+"""Parsing of job board responses, on fake responses (no network)."""
 
 import html
 from typing import Any
 
 import httpx
-import pytest
 
 from app.models import Source
-from app.sources import ashby, france_travail, greenhouse, lever
+from app.sources import ashby, greenhouse, lever
 from app.sources.common import html_to_text, make_posting
 
 GREENHOUSE_JOB = {
@@ -43,17 +42,6 @@ ASHBY_JOB = {
     "compensation": {"compensationTierSummary": "€50K - €65K"},
     "descriptionPlain": "TypeScript and Python.",
     "publishedAt": "2026-11-30T08:00:00.000+00:00",
-}
-FT_OFFER = {
-    "id": "201ABCD",
-    "intitule": "Développeur Python H/F",
-    "description": "Développement d'API FastAPI.",
-    "dateCreation": "2026-12-01T09:00:00.000Z",
-    "lieuTravail": {"libelle": "75 - PARIS 09"},
-    "entreprise": {"nom": "ACME"},
-    "typeContrat": "CDI",
-    "salaire": {"libelle": "Annuel de 42000 Euros à 48000 Euros"},
-    "experienceLibelle": "2 An(s)",
 }
 
 
@@ -98,21 +86,6 @@ def test_ashby_skips_unlisted_and_keeps_salary() -> None:
     assert "Salary: €50K - €65K" in posting.description
 
 
-def test_france_travail(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(france_travail, "get_token", lambda client: "token")
-    client = mock_client({"/offres/search": {"resultats": [FT_OFFER, FT_OFFER]}})
-    [posting] = france_travail.fetch(client, ["python", "llm"])  # duplicate merged
-    assert posting.company == "ACME"
-    assert str(posting.url).endswith("/detail/201ABCD")
-    assert "Salary: Annuel de 42000 Euros à 48000 Euros" in posting.description
-
-
-def test_france_travail_no_results(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(france_travail, "get_token", lambda client: "token")
-    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(204)))
-    assert france_travail.fetch(client, ["nothing"]) == []
-
-
 def test_ids_and_hash_are_stable() -> None:
     def build(description: str) -> tuple[str, str]:
         p = make_posting(
@@ -127,8 +100,3 @@ def test_ids_and_hash_are_stable() -> None:
 
 def test_html_to_text_handles_empty() -> None:
     assert html_to_text(None) == ""
-
-
-def test_france_travail_requires_keywords() -> None:
-    with pytest.raises(france_travail.FranceTravailError):
-        france_travail.fetch(httpx.Client(), [])

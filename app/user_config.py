@@ -12,7 +12,7 @@ import yaml
 from pydantic import BaseModel
 
 from app.config import get_settings
-from app.models import Posting, Source
+from app.models import Posting
 
 
 class MissingConfigError(RuntimeError):
@@ -76,21 +76,11 @@ class TitleFilter(BaseModel):
     exclude: list[str] = []
 
 
-class FranceTravailSearch(BaseModel):
-    enabled: bool = False
-    keywords: list[str] = []
-    region: str | None = None
-
-
 class SearchConfig(BaseModel):
     locations: LocationFilter = LocationFilter()
     titles: TitleFilter = TitleFilter()
-    france_travail: FranceTravailSearch = FranceTravailSearch()
 
     def location_ok(self, posting: Posting) -> bool:
-        # France Travail is already filtered by region at search time.
-        if posting.source is Source.FRANCE_TRAVAIL:
-            return True
         include = compile_terms(self.locations.include)
         if include is None or include.search(posting.location):
             return True

@@ -51,12 +51,12 @@ def test_the_limit_leaves_the_rest_for_the_next_run(session: Session) -> None:
 def test_problems_are_recorded(session: Session) -> None:
     run = run_once(
         session,
-        collector=collector(2, errors=["France Travail: token refused"]),
+        collector=collector(2, errors=["Acme: board unreachable"]),
         backend=FailingBackend([QuotaError("quota")]),
         profile_yaml=PROFILE,
     )
     assert run.problem is not None
-    assert "France Travail" in run.problem and "Quota" in run.problem
+    assert "Acme" in run.problem and "Quota" in run.problem
     assert (run.scored, run.failures, run.unscored_left) == (0, 1, 2)
 
 

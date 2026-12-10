@@ -27,7 +27,7 @@ from app.config import get_settings, safe_console
 from app.db import PostingRow, get_engine
 from app.models import Posting, Source
 from app.scoring import score_pending
-from app.sources import ATS_FETCHERS, france_travail
+from app.sources import ATS_FETCHERS
 from app.sources.common import make_client
 from app.user_config import (
     Company,
@@ -97,21 +97,6 @@ def collect_boards(
     return kept
 
 
-def collect_france_travail(
-    client: httpx.Client, search: SearchConfig, stats: IngestStats
-) -> list[Posting]:
-    settings = search.france_travail
-    try:
-        postings = france_travail.fetch(client, settings.keywords, settings.region)
-    except (httpx.HTTPError, france_travail.FranceTravailError) as exc:
-        stats.errors.append(f"France Travail: {exc}")
-        return []
-    relevant = [p for p in postings if search.keeps(p)]
-    stats.fetched += len(postings)
-    log.info("%-25s %4d postings, %4d kept", "France Travail", len(postings), len(relevant))
-    return relevant
-
-
 def run(
     session: Session,
     client: httpx.Client,
@@ -130,9 +115,6 @@ def run(
         and (company_token is None or c.token == company_token)
     ]
     postings = collect_boards(client, selected, search, stats)
-    wants_france_travail = sources is None or Source.FRANCE_TRAVAIL in sources
-    if search.france_travail.enabled and company_token is None and wants_france_travail:
-        postings += collect_france_travail(client, search, stats)
     stats.kept = len(postings)
     if not dry_run:
         store_postings(session, postings, stats)

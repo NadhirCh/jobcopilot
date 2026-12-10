@@ -96,16 +96,3 @@ def test_title_filter(title: str, expected: bool) -> None:
         titles=TitleFilter(include=["develop*", "python", "data", "engineer"], exclude=["intern*"])
     )
     assert search.keeps(job(title=title)) is expected
-
-
-def test_france_travail_skips_location_filter() -> None:
-    search = SearchConfig(locations=LocationFilter(include=["Paris"]))
-    posting = make_posting(
-        source=Source.FRANCE_TRAVAIL,
-        source_id="1",
-        title="Dev",
-        company="X",
-        location="77 - MEAUX",
-        description="",
-    )
-    assert search.keeps(posting)
