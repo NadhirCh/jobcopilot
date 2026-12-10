@@ -1,7 +1,7 @@
 """Measure scoring quality against your hand-labeled gold set.
 
 Usage:
-    uv run python -m app.evaluate --split dev --dry-run      # count and estimated cost
+    uv run python -m app.evaluate --split dev --dry-run      # count and setup check, no LLM call
     uv run python -m app.evaluate --split dev                # iterate on the prompt with this one
     uv run python -m app.evaluate --split test --milestone   # only at milestones: the held-out set
 
@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import PROJECT_ROOT, get_settings, safe_console
 from app.db import PostingRow, get_engine
+from app.decision import PostingFacts
 from app.gold import GOLD_DIR as DEFAULT_GOLD_DIR
 from app.gold import (
     GoldError,
@@ -32,17 +33,15 @@ from app.gold import (
     load_posting,
     load_split,
 )
-from app.llm import LLMBackend, call_llm, cost_usd, default_backend
+from app.llm import LLMBackend, call_llm, default_backend
 from app.profile import load_profile, profile_for_llm
 from app.scoring import (
-    ESTIMATED_OUTPUT_TOKENS,
     PROMPT_VERSION,
     SYSTEM_PROMPT,
-    ScoreOutput,
     ScoringError,
+    assess,
     build_prompt,
     is_quota_error,
-    parse_output,
 )
 from app.user_config import MissingConfigError
 
@@ -61,7 +60,7 @@ class Prediction:
     reasons: list[str] = field(default_factory=list)
     red_flags: list[str] = field(default_factory=list)
     error: str | None = None
-    cost_usd: float | None = None
+    facts: dict[str, Any] | None = None  # v5: extracted facts and the rules that fired
     latency_ms: int | None = None
 
 
@@ -91,7 +90,7 @@ def predict(
             build_prompt(profile_yaml, as_posting(gold)),
             system=SYSTEM_PROMPT,
             purpose=f"eval:{PROMPT_VERSION}:{split}",
-            response_schema=ScoreOutput,
+            response_schema=PostingFacts,
             backend=backend,
         )
     except Exception as exc:
@@ -100,18 +99,18 @@ def predict(
             raise  # every later call would fail too: stop the run instead of scoring errors
         prediction.error = f"{type(exc).__name__}: {exc}"
         return prediction
-    prediction.cost_usd = float(call.cost_usd) if call.cost_usd is not None else None
     prediction.latency_ms = call.latency_ms
     try:
-        output = parse_output(call.response or "")
+        facts, result = assess(call.response or "", profile_yaml)
     except ScoringError as exc:
         prediction.error = str(exc)
         return prediction
-    prediction.decision = output.decision
-    prediction.score = output.fit
-    prediction.track = output.best_track
-    prediction.reasons = output.reasons
-    prediction.red_flags = output.red_flags
+    prediction.decision = result.decision
+    prediction.score = result.fit
+    prediction.track = facts.best_track
+    prediction.reasons = result.reasons
+    prediction.red_flags = result.red_flags
+    prediction.facts = {**facts.model_dump(), "rules": result.rules}
     return prediction
 
 
@@ -142,7 +141,6 @@ def compute_metrics(labels: dict[str, Label], predictions: list[Prediction]) -> 
         for p in scored
         if p.score is not None
     ]
-    costs = [p.cost_usd for p in predictions if p.cost_usd is not None]
     latencies = [float(p.latency_ms) for p in predictions if p.latency_ms is not None]
 
     return {
@@ -165,8 +163,6 @@ def compute_metrics(labels: dict[str, Label], predictions: list[Prediction]) -> 
         ),
         # > 0: the model rates fit higher than you do, in bands (low=0, medium=1, high=2).
         "fit_band_bias": statistics.mean(band_diffs) if band_diffs else None,
-        "cost_total_usd": sum(costs) if costs else None,
-        "cost_mean_usd": statistics.mean(costs) if costs else None,
         "latency_mean_ms": statistics.mean(latencies) if latencies else None,
         "latency_p50_ms": percentile(latencies, 50),
         "latency_p95_ms": percentile(latencies, 95),
@@ -217,8 +213,6 @@ def format_summary(metrics: dict[str, Any], diffs: list[dict[str, Any]]) -> str:
         f"False 'apply' (you said skip):    {', '.join(metrics['false_apply']) or 'none'}",
         f"Fit band agreement: {pct(metrics['fit_band_accuracy'])}   "
         f"bias: {num(metrics['fit_band_bias'], '+.2f')} band(s)",
-        f"Cost: ${num(metrics['cost_total_usd'], '.4f')} total, "
-        f"${num(metrics['cost_mean_usd'], '.5f')} per posting",
         f"Latency: mean {num(metrics['latency_mean_ms'], '.0f')} ms, "
         f"p50 {num(metrics['latency_p50_ms'], '.0f')} ms, "
         f"p95 {num(metrics['latency_p95_ms'], '.0f')} ms",
@@ -259,7 +253,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate scoring against your gold set.")
     parser.add_argument("--split", choices=["dev", "test"], default="dev")
     parser.add_argument("--milestone", action="store_true", help="Required to use the test split.")
-    parser.add_argument("--dry-run", action="store_true", help="Show count and estimated cost.")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Show the count, without any LLM call."
+    )
     args = parser.parse_args()
 
     if args.split == "test" and not args.milestone:
@@ -277,16 +273,9 @@ def main() -> int:
         return 1
 
     settings = get_settings()
-    input_tokens = sum(
-        len(SYSTEM_PROMPT) + len(build_prompt(profile_yaml, as_posting(g))) for g in golds
-    )
-    estimate = cost_usd(
-        settings.llm_model, input_tokens // 4, ESTIMATED_OUTPUT_TOKENS * len(golds), settings
-    )
-    estimate_text = f"~${estimate:.4f}" if estimate is not None else "unknown (no price)"
     print(
         f"{len(golds)} {args.split} postings, prompt {PROMPT_VERSION}, "
-        f"{settings.llm_provider}/{settings.llm_model}, estimated cost {estimate_text}"
+        f"{settings.llm_provider}/{settings.llm_model}"
     )
     if args.dry_run:
         return 0

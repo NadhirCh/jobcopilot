@@ -161,3 +161,17 @@ def test_stats(client: TestClient) -> None:
     assert body["postings"] == 4
     assert body["by_decision"] == {"apply": 1, "maybe": 1, "skip": 1, "unscored": 1}
     assert body["by_status"] == {"new": 3, "rejected": 1}
+
+
+def test_api_since_filter(client: TestClient, session: Session) -> None:
+    add_posting(session, "old", "Old").first_seen_at = NOW - timedelta(days=7)
+    add_posting(session, "new", "New")
+    session.commit()
+
+    def ids(params: dict[str, str]) -> list[str]:
+        items = client.get("/api/postings", params=params).json()["items"]
+        return [p["id"] for p in items]
+
+    assert ids({"since": (NOW - timedelta(days=1)).isoformat()}) == ["new"]
+    assert sorted(ids({})) == ["new", "old"]
+    assert ids({"since": "2026-11-30"}) == ["new"]  # a plain date means its midnight, UTC

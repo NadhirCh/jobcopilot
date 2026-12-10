@@ -78,6 +78,7 @@
   <div>
     <h1>JobCopilot</h1>
     <div id="stats">Loading…</div>
+    <div id="last-run" class="meta"></div>
   </div>
   <button id="add" type="button">+ Add a posting</button>
 </header>
@@ -96,6 +97,7 @@
       <option value="">all</option>
     </select>
   </label>
+  <label title="First seen in the last 24 hours"><input type="checkbox" name="new" value="24h"> New (24 h)</label>
   <label>Min score <input type="number" name="min_score" min="0" max="100" value="0"></label>
   <label><input type="search" name="q" placeholder="Search titles…"></label>
   <label><input type="search" name="company" placeholder="Company"></label>
@@ -142,6 +144,7 @@ function query() {
     const value = String(form.get(key) || "").trim();
     if (value && value !== "0") params.set(key, value);
   }
+  if (form.get("new")) params.set("since", new Date(Date.now() - 24 * 3600 * 1000).toISOString());
   params.set("limit", PAGE);
   params.set("offset", state.offset);
   return params;
@@ -164,6 +167,7 @@ function urlParams() {
     const value = String(form.get(key) || "").trim();
     if (value && value !== "0") params.set(key, value);
   }
+  if (form.get("new")) params.set("new", "24h");
   if (state.offset) params.set("page", state.offset / PAGE + 1);
   if (state.selected) params.set("posting", state.selected);
   return params;
@@ -190,6 +194,7 @@ function readUrl() {
   form.elements.min_score.value = params.get("min_score") || "0";
   form.elements.q.value = params.get("q") || "";
   form.elements.company.value = params.get("company") || "";
+  form.elements.new.checked = params.get("new") === "24h";
   const page = Number.parseInt(params.get("page") || "1", 10);
   state.offset = Number.isInteger(page) && page > 1 ? (page - 1) * PAGE : 0;
   state.selected = params.get("posting");
@@ -213,6 +218,21 @@ async function loadStats() {
     `${s.postings} postings — apply ${d.apply || 0}, maybe ${d.maybe || 0}, skip ${d.skip || 0}, ` +
     `unscored ${d.unscored || 0} · interested ${st.interested || 0}, applied ${st.applied || 0}, ` +
     `rejected ${st.rejected || 0}`;
+  renderLastRun(s.last_run);
+}
+
+function renderLastRun(run) {
+  const box = $("#last-run");
+  if (!run) { box.replaceChildren("No automatic collection yet (start the worker: docker compose up -d)."); return; }
+  const when = new Date(run.started_at);
+  const today = when.toDateString() === new Date().toDateString();
+  const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const text = run.finished_at
+    ? `Last collection ${today ? "today" : when.toLocaleDateString()} ${time}: ${run.new} new, ` +
+      `${run.scored} scored` + (run.unscored_left ? `, ${run.unscored_left} waiting` : "")
+    : `Collection running since ${time}…`;
+  // The problem text comes from the server: inserted as text, never as HTML.
+  box.replaceChildren(text, run.problem ? el("span", { class: "warn" }, ` · ${run.problem}`) : "");
 }
 
 // pinned: a posting opened from the URL stays open even if the filters do not list it.

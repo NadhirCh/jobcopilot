@@ -182,7 +182,7 @@ def test_api_pasted_posting_is_created_and_scored(client: TestClient) -> None:
     body = response.json()
     assert body["created"] is True and body["score_error"] is None
     assert body["posting"]["source"] == "manual"
-    assert body["posting"]["decision"] == GOOD_OUTPUT["decision"]
+    assert body["posting"]["decision"] == "apply"
 
     again = client.post("/api/postings/manual", json={**PASTED, "score": False})
     assert again.status_code == 200

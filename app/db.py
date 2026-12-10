@@ -3,8 +3,8 @@
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from decimal import Decimal
 from functools import lru_cache
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -13,7 +13,6 @@ from sqlalchemy import (
     Engine,
     ForeignKey,
     Integer,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -47,7 +46,6 @@ class LLMCall(Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int] = mapped_column(Integer)
-    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     error: Mapped[str | None] = mapped_column(Text)
 
 
@@ -95,6 +93,8 @@ class ScoreRow(Base):
     track: Mapped[str | None] = mapped_column(String(100))
     reasons: Mapped[list[str]] = mapped_column(JSON)
     red_flags: Mapped[list[str]] = mapped_column(JSON)
+    # From v5: the facts the model extracted, and the decision rules that fired ("rules").
+    facts: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     llm_call_id: Mapped[str | None] = mapped_column(ForeignKey("llm_calls.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
@@ -124,6 +124,23 @@ class LetterRow(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RunRow(Base):
+    """One automatic collection run (the worker): what it found and scored, and how it ended."""
+
+    __tablename__ = "runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    new: Mapped[int] = mapped_column(Integer, default=0)
+    updated: Mapped[int] = mapped_column(Integer, default=0)
+    scored: Mapped[int] = mapped_column(Integer, default=0)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    unscored_left: Mapped[int] = mapped_column(Integer, default=0)
+    # Why collection or scoring stopped early or failed; None if all went well.
+    problem: Mapped[str | None] = mapped_column(Text)
 
 
 @lru_cache

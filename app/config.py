@@ -2,7 +2,6 @@
 
 import io
 import sys
-from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -35,14 +34,18 @@ class Settings(BaseSettings):
     llm_provider: Provider = "gemini"
     llm_model: str = ""  # empty: the provider's default model (DEFAULT_MODELS)
     # Cover letters can use another provider than scoring, e.g. scoring on Gemini (fewer costly
-    # mistakes measured) and letters on Groq (free). Unset: letters use LLM_PROVIDER / LLM_MODEL.
+    # mistakes measured) and letters on Groq. Unset: letters use LLM_PROVIDER / LLM_MODEL.
     letter_provider: Provider | None = None
     letter_model: str = ""  # empty: the letter provider's default model
     google_api_key: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")
-    # Optional price override ($ per million tokens) for models missing from app/llm.py.
-    llm_input_price_per_mtok: Decimal | None = None
-    llm_output_price_per_mtok: Decimal | None = None
+
+    # Automatic collection (the worker): how often, and how many postings to score per run. The
+    # cap keeps a big first collection from using up a free daily quota; the rest waits for the
+    # next run. SCORE_DELAY: seconds between LLM calls.
+    collect_every_hours: float = 6.0
+    score_limit_per_run: int = 50
+    score_delay: float = 0.0
 
     france_travail_client_id: str = ""
     france_travail_client_secret: SecretStr = SecretStr("")

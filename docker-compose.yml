@@ -14,6 +14,30 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      # Healthy once migrations are applied and the API answers.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Collects and scores postings every COLLECT_EVERY_HOURS (6 by default): see app/worker.py.
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobcopilot}:${POSTGRES_PASSWORD:-jobcopilot}@db:5432/${POSTGRES_DB:-jobcopilot}
+    volumes:
+      - ./config:/app/config:ro
+      # The daily lists it writes, kept on your disk.
+      - ./data/daily:/app/data/daily
+    depends_on:
+      app:
+        condition: service_healthy  # the app applies the migrations first
+    restart: unless-stopped
 
   db:
     image: postgres:17

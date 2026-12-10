@@ -9,7 +9,6 @@ Three providers are supported, chosen with LLM_PROVIDER in .env:
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Any, Protocol
 
 import httpx
@@ -18,46 +17,6 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import LLMCall
-
-# Price in $ per million tokens (input, output; output includes thinking tokens).
-# Sources: Google Gemini API and Anthropic public pricing pages, read 2026-12-06.
-# Override with LLM_INPUT_PRICE_PER_MTOK / LLM_OUTPUT_PRICE_PER_MTOK for other models.
-PRICES_PER_MTOK: dict[str, tuple[Decimal, Decimal]] = {
-    # Gemini (paid tier; gemini-3.6/3.8-flash prices double on 2027-01-01)
-    "gemini-3.5-flash-lite": (Decimal("0.30"), Decimal("2.50")),
-    "gemini-3.1-flash-lite": (Decimal("0.25"), Decimal("1.50")),
-    "gemini-3.6-flash": (Decimal("0.75"), Decimal("3.75")),
-    "gemini-3.8-flash": (Decimal("0.75"), Decimal("3.75")),
-    "gemini-4-hydrogen": (Decimal("1.50"), Decimal("7.50")),
-    # Claude
-    "claude-opus-5-5": (Decimal("4"), Decimal("20")),
-    "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
-    "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
-    # Groq paid tier, as reported for 2026-12-01 (check https://groq.com/pricing). The free tier
-    # costs nothing: the logged cost is then what the same calls would cost on the paid tier.
-    "openai/gpt-oss-120b": (Decimal("0.33"), Decimal("0.71")),
-}
-
-
-def cost_usd(
-    model: str, input_tokens: int, output_tokens: int, settings: Settings | None = None
-) -> Decimal | None:
-    settings = settings or get_settings()
-    if (
-        settings.llm_input_price_per_mtok is not None
-        and settings.llm_output_price_per_mtok is not None
-    ):
-        prices: tuple[Decimal, Decimal] | None = (
-            settings.llm_input_price_per_mtok,
-            settings.llm_output_price_per_mtok,
-        )
-    else:
-        # Longest matching prefix: "gemini-3.5-flash-lite-001" gets the gemini-3.5-flash-lite price.
-        matches = [name for name in PRICES_PER_MTOK if model.startswith(name)]
-        prices = PRICES_PER_MTOK[max(matches, key=len)] if matches else None
-    if prices is None:
-        return None
-    return (input_tokens * prices[0] + output_tokens * prices[1]) / Decimal(1_000_000)
 
 
 @dataclass
@@ -266,10 +225,21 @@ class GroqBackend:
         )
 
 
+# Model names of providers with a fixed prefix (Groq hosts models of several makers).
+MODEL_PREFIXES: dict[str, str] = {"gemini": "gemini", "anthropic": "claude"}
+
+
 def default_backend(settings: Settings | None = None, provider: str | None = None) -> LLMBackend:
     """The backend of `provider`, by default LLM_PROVIDER (the one used for scoring)."""
     settings = settings or get_settings()
     provider = provider or settings.llm_provider
+    model = settings.llm_model if provider == settings.llm_provider else settings.letter_llm[1]
+    expected = MODEL_PREFIXES.get(provider)
+    if expected and not model.startswith(expected):
+        raise RuntimeError(
+            f"{model!r} is not a {provider} model. Leave LLM_MODEL empty for the provider's "
+            "default, or put the letters' model in LETTER_MODEL."
+        )
     if provider == "anthropic":
         return AnthropicBackend()
     if provider == "groq":
@@ -316,7 +286,6 @@ def call_llm(
         row.response = result.text
         row.input_tokens = result.input_tokens
         row.output_tokens = result.output_tokens
-        row.cost_usd = cost_usd(row.model, result.input_tokens, result.output_tokens)
         return row
     except Exception as exc:
         row.error = f"{type(exc).__name__}: {exc}"

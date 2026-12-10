@@ -93,9 +93,9 @@ def test_compute_metrics() -> None:
         "4": label("4", "maybe", "medium"),
     }
     predictions = [
-        evaluate.Prediction("1", "a", decision="apply", score=90, cost_usd=0.002, latency_ms=100),
-        evaluate.Prediction("2", "b", decision="skip", score=30, cost_usd=0.002, latency_ms=300),
-        evaluate.Prediction("3", "c", decision="apply", score=60, cost_usd=0.002, latency_ms=200),
+        evaluate.Prediction("1", "a", decision="apply", score=90, latency_ms=100),
+        evaluate.Prediction("2", "b", decision="skip", score=30, latency_ms=300),
+        evaluate.Prediction("3", "c", decision="apply", score=60, latency_ms=200),
         evaluate.Prediction("4", "d", error="invalid model output"),
     ]
     m = evaluate.compute_metrics(labels, predictions)
@@ -110,7 +110,6 @@ def test_compute_metrics() -> None:
         1 / 3
     )  # high/high ok, low vs high, medium vs low
     assert m["fit_band_bias"] == pytest.approx((0 - 2 + 1) / 3)
-    assert m["cost_total_usd"] == pytest.approx(0.006)
     assert m["latency_p50_ms"] == 200
     assert [d["id"] for d in evaluate.disagreements(labels, predictions)] == ["2", "3", "4"]
     assert "Missed 'apply'" in evaluate.format_summary(
@@ -138,16 +137,14 @@ GOLD = gold.GoldPosting("001", "https://x", "Backend Engineer", "acme", "Paris",
 
 
 def test_predict_success_is_logged(session: Session) -> None:
-    output = {
-        "best_track": "backend",
-        "fit": 81,
-        "decision": "apply",
-        "reasons": ["ok"],
-        "red_flags": [],
-    }
-    p = evaluate.predict(session, GOLD, "tracks: {}\n", "dev", FakeBackend(json.dumps(output)))
-    assert (p.decision, p.score, p.error) == ("apply", 81, None)
-    assert p.cost_usd is not None
+    from tests.test_scoring import GOOD_OUTPUT
+
+    output = {**GOOD_OUTPUT, "title_level": "senior"}
+    profile = "seniority: junior\n"
+    p = evaluate.predict(session, GOLD, profile, "dev", FakeBackend(json.dumps(output)))
+    assert (p.decision, p.score, p.error) == ("skip", 40, None)
+    assert p.facts is not None and p.facts["rules"] == ["S3"]
+    assert p.latency_ms is not None
     assert session.scalars(select(LLMCall)).one().purpose.startswith("eval:")  # type: ignore[union-attr]
 
 

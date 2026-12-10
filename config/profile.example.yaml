@@ -14,6 +14,7 @@ identity:
 
 seniority: <junior | mid | senior>
 experience_years: <number>
+max_years_above: 2          # years asked above yours: up to this is a "maybe", more is a skip
 availability: <immediately | date>
 work_authorization: <e.g. authorized to work in France, no sponsorship needed>
 

@@ -58,9 +58,8 @@ instead, set `LLM_PROVIDER=anthropic`, a Claude model in `LLM_MODEL`, and `ANTHR
 **Groq (free tier).** Create a key at [console.groq.com](https://console.groq.com/keys), then set
 `LLM_PROVIDER=groq`, `LLM_MODEL=openai/gpt-oss-120b` and `GROQ_API_KEY` in `.env`. Answers are very
 fast, but the free tier has small per-minute and daily token limits: a short limit is waited out
-automatically, and a run stops cleanly when the daily quota is used up (rerun the next day). The
-cost logged in `llm_calls` is the paid-tier price; on the free tier nothing is charged. Measure a
-new model on your dev set (`app.evaluate`) before relying on its decisions.
+automatically, and a run stops cleanly when the daily quota is used up (rerun the next day).
+Measure a new model on your dev set (`app.evaluate`) before relying on its decisions.
 
 **A different provider for letters.** `LETTER_PROVIDER` (and optionally `LETTER_MODEL`) sends cover
 letters to another provider than scoring, for example scoring on Gemini and letters on Groq:
@@ -117,7 +116,7 @@ not stop the run; its error is reported at the end.
 ## Score
 
 ```bash
-uv run python -m app.scoring --dry-run           # how many postings, estimated cost
+uv run python -m app.scoring --dry-run           # how many postings, no LLM call
 uv run python -m app.scoring --limit 20          # score 20 postings (the default)
 uv run python -m app.scoring --company Stripe    # one company, by its name
 uv run python -m app.scoring --all               # every posting not scored yet
@@ -130,6 +129,50 @@ up where it stopped. The command stops at once when the provider reports a quota
 (HTTP 429), and after 3 failures in a row otherwise; every failed call is still logged in
 `llm_calls`. If the database is not running, it says so before making any LLM call. A posting is
 scored again only if its content or the prompt version changes.
+
+## Automatic collection
+
+`docker compose up -d` also starts a **worker**: every 6 hours it collects new postings, scores
+them, and writes the daily list. Nothing has to be run by hand.
+
+- **Scoring order:** newest unscored postings first, at most 50 per run (`SCORE_LIMIT_PER_RUN`), so
+  a large first collection cannot use up a free daily quota. The rest, including older unscored
+  postings, is scored a little at each run.
+- **Settings** in `.env`: `COLLECT_EVERY_HOURS` (default 6), `SCORE_LIMIT_PER_RUN` (50),
+  `SCORE_DELAY` (seconds between LLM calls, 0).
+- **Is it working?** The review page header shows the last collection ("Last collection today
+  08:00: 12 new, 12 scored") and any problem in orange, such as a missing key or a reached quota.
+  Details: `docker compose logs -f worker`. Each run is also a row of the `runs` table.
+- The worker reads only `.env`, not your Windows environment variables: the LLM key it uses
+  (`GOOGLE_API_KEY`, `GROQ_API_KEY`) and the France Travail credentials must be in `.env`.
+- It runs while Docker runs. If the computer was off, the next start runs a collection at once
+  when one is due.
+- `uv run python -m app.ingest` also scores what it collects (`--no-score` to skip), and
+  `uv run python -m app.worker --once` runs one worker cycle by hand.
+
+## Daily list
+
+One command each morning collects new postings, scores only those, and prints the best of the day:
+
+```bash
+uv run python -m app.daily                     # collect, score the new postings, top 10
+uv run python -m app.daily --top 5             # a shorter list
+uv run python -m app.daily --since 2026-12-01  # everything first seen since that day
+uv run python -m app.daily --no-ingest         # score and list only
+uv run python -m app.daily --no-score          # collect and list, no LLM call
+```
+
+- **New** means first seen in the last 24 hours (or since `--since`), so one run each morning covers
+  everything collected since the previous one.
+- At most 50 postings are scored per run (`--limit`), newest first, so a large first collection
+  cannot use up a free daily quota; the rest waits for the next run.
+- The list shows `apply` and `maybe` postings, best score first, with their main reasons, red flags
+  and a link that opens them on the review page. Postings you rejected are left out. It is also
+  saved to `data/daily/<date>.md`, so past days can be read again.
+- On the review page, the **New (24 h)** filter shows the same postings.
+
+The worker (above) already writes this list after each run; `app.daily` is for reading it on
+demand or with other options.
 
 ## Review
 
@@ -167,9 +210,8 @@ text: JobCopilot does not scrape web pages and never logs in anywhere.
 
 Mark a posting **interested** (`i` on the review page), then use **Draft a cover letter** in its
 detail panel, after choosing the language (**Français** by default, or **English**): one LLM
-call, about $0.003 on Gemini (free on Groq's free tier). The draft appears in an editable text
-box, with **Save edits** and **Copy**; **Redraft** writes a new one (earlier drafts are kept in the
-database).
+call. The draft appears in an editable text box, with **Save edits** and **Copy**; **Redraft**
+writes a new one (earlier drafts are kept in the database).
 
 How the draft stays honest:
 
@@ -185,7 +227,7 @@ From the terminal:
 
 ```bash
 uv run python -m app.letters --posting <posting id>        # draft one letter and print it
-uv run python -m app.letters --all-interested --dry-run    # how many letters, estimated cost
+uv run python -m app.letters --all-interested --dry-run    # how many letters, no LLM call
 uv run python -m app.letters --all-interested              # every interested posting without one
 uv run python -m app.letters --posting <posting id> --language en   # in English (default: fr)
 ```
@@ -206,8 +248,8 @@ SELECT s.score, s.decision, p.company, p.title, s.reasons, s.red_flags, p.url
 FROM scores s JOIN postings p ON p.id = s.posting_id
 ORDER BY s.score DESC LIMIT 20;
 
--- What scoring cost so far
-SELECT count(*), sum(cost_usd) FROM llm_calls WHERE purpose LIKE 'score:%';
+-- Scoring calls so far, and how many failed
+SELECT count(*), count(error) FROM llm_calls WHERE purpose LIKE 'score:%';
 ```
 
 Or connect any SQL client (DBeaver, pgAdmin, VS Code) to `localhost:5433`, with database, user and

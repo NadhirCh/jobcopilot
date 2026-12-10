@@ -1,7 +1,6 @@
-"""call_llm: every call is logged with tokens, latency and cost, including failures."""
+"""call_llm: every call is logged with tokens and latency, including failures."""
 
 import json
-from decimal import Decimal
 
 import httpx
 import pytest
@@ -16,7 +15,6 @@ from app.llm import (
     GroqError,
     LLMResponse,
     call_llm,
-    cost_usd,
     default_backend,
     letter_backend,
 )
@@ -49,22 +47,6 @@ class FakeBackend:
         )
 
 
-def test_cost_usd_uses_known_prices_and_prefixes() -> None:
-    settings = Settings(_env_file=None)
-    assert cost_usd("gemini-3.5-flash-lite", 1_000_000, 1_000_000, settings) == Decimal("2.80")
-    assert cost_usd("gemini-3.5-flash-lite-001", 1_000_000, 0, settings) == Decimal("0.30")
-    assert cost_usd("unknown-model", 10, 10, settings) is None
-
-
-def test_cost_usd_override() -> None:
-    settings = Settings(
-        _env_file=None,
-        llm_input_price_per_mtok=Decimal("1"),
-        llm_output_price_per_mtok=Decimal("2"),
-    )
-    assert cost_usd("unknown-model", 1_000_000, 1_000_000, settings) == Decimal("3")
-
-
 def test_call_llm_logs_success(session: Session) -> None:
     backend = FakeBackend()
     row = call_llm(session, "Hi", system="sys", purpose="test", backend=backend)
@@ -78,7 +60,6 @@ def test_call_llm_logs_success(session: Session) -> None:
         "test",
     )
     assert (stored.input_tokens, stored.output_tokens) == (1000, 500)
-    assert stored.cost_usd == Decimal("0.00155")  # 1000 x 0.30 + 500 x 2.50, per million
     assert stored.latency_ms >= 0
     assert stored.error is None
 
@@ -180,7 +161,6 @@ def test_groq_bad_request_is_not_retried() -> None:
 def test_groq_needs_a_key() -> None:
     with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
         default_backend(Settings(llm_provider="groq", groq_api_key=""))
-    assert cost_usd("openai/gpt-oss-120b", 1_000_000, 0) == Decimal("0.33")
 
 
 def test_model_defaults_to_the_provider() -> None:
@@ -209,3 +189,8 @@ def test_letters_can_use_another_provider() -> None:
         llm_provider="gemini", letter_provider="groq", letter_model="openai/gpt-oss-20b"
     )
     assert chosen.letter_llm == ("groq", "openai/gpt-oss-20b")
+
+
+def test_a_model_of_another_provider_is_refused() -> None:
+    with pytest.raises(RuntimeError, match="not a gemini model"):
+        default_backend(settings(llm_provider="gemini", llm_model="openai/gpt-oss-20b"))

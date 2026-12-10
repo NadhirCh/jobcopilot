@@ -17,7 +17,7 @@ the most recent one wins. `score_outdated` is `true` when the posting changed af
 | `GET` | `/api/postings/{id}/letter` | The latest cover letter draft (`404` if none) |
 | `POST` | `/api/postings/{id}/letter` | Draft a new cover letter: one LLM call, only for postings marked interested |
 | `PUT` | `/api/postings/{id}/letter` | Save your edits on the latest draft: `{"body": "..."}` |
-| `GET` | `/api/stats` | Counts per decision and per status |
+| `GET` | `/api/stats` | Counts per decision and per status, and the last automatic collection (`last_run`) |
 | `GET` | `/health` | `{"status": "ok"}` |
 
 ### `GET /api/postings`
@@ -29,6 +29,7 @@ the most recent one wins. `score_outdated` is `true` when the posting changed af
 | `min_score` | `0` | Keep postings scored at least this much (0-100) |
 | `company` | | Exact company name, case-insensitive |
 | `q` | | Text to find in the title |
+| `since` | | Only postings first seen at or after this time (ISO 8601, e.g. `2026-12-10T07:00:00Z`; a plain date means midnight UTC) |
 | `limit` / `offset` | `50` / `0` | Pagination (`limit` at most 200) |
 
 The answer is `{"total": 123, "items": [...]}`. Each item has the posting's id, title, company,

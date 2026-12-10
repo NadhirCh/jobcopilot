@@ -19,12 +19,18 @@ from app.profile import load_profile, profile_for_llm
 from app.sources.common import make_posting
 
 EXAMPLE_PROFILE = Path(__file__).resolve().parent.parent / "config" / "profile.example.yaml"
+# Facts of a posting that fits: with no rule firing, the decision is "apply" and the fit 100.
 GOOD_OUTPUT = {
     "best_track": "backend",
-    "fit": 82,
-    "decision": "apply",
-    "reasons": ["Python and FastAPI match the backend track"],
-    "red_flags": [],
+    "role_match": "exact",
+    "title_level": "unspecified",
+    "years_required": 0,
+    "contract": "permanent",
+    "location_ok": "yes",
+    "salary_max_eur": 0,
+    "missing_languages": [],
+    "missing_must_haves": [],
+    "summary": ["Python and FastAPI APIs"],
 }
 
 
@@ -87,15 +93,15 @@ def test_build_prompt_truncates_long_descriptions(session: Session) -> None:
     [json.dumps(GOOD_OUTPUT), "```json\n" + json.dumps(GOOD_OUTPUT) + "\n```"],
 )
 def test_parse_output_accepts_json(text: str) -> None:
-    assert scoring.parse_output(text).fit == 82
+    assert scoring.parse_output(text).best_track == "backend"
 
 
 @pytest.mark.parametrize(
     "text",
     [
         "not json",
-        json.dumps({**GOOD_OUTPUT, "fit": 150}),
-        json.dumps({**GOOD_OUTPUT, "decision": "yes"}),
+        json.dumps({**GOOD_OUTPUT, "years_required": -1}),
+        json.dumps({**GOOD_OUTPUT, "role_match": "yes"}),
     ],
 )
 def test_parse_output_rejects_invalid(text: str) -> None:
@@ -110,7 +116,8 @@ def test_score_posting_stores_score_and_links_the_call(session: Session) -> None
     )
 
     stored = session.scalars(select(ScoreRow)).one()
-    assert (stored.score, stored.decision, stored.track) == (82, "apply", "backend")
+    assert (stored.score, stored.decision, stored.track) == (100, "apply", "backend")
+    assert stored.facts is not None and stored.facts["rules"] == []
     assert stored.prompt_version == scoring.PROMPT_VERSION
     assert stored.content_hash == posting.content_hash
     call = session.get(LLMCall, row.llm_call_id)

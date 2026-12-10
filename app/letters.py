@@ -9,7 +9,7 @@ How "only facts from your profile" is enforced:
 
 Usage:
     uv run python -m app.letters --posting <posting id>       # draft one letter and print it
-    uv run python -m app.letters --all-interested --dry-run   # how many letters, estimated cost
+    uv run python -m app.letters --all-interested --dry-run   # how many letters, no LLM call
     uv run python -m app.letters --all-interested             # interested postings without one
     uv run python -m app.letters --posting <id> --language en # in English (default: French)
 """
@@ -20,7 +20,6 @@ import sys
 import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -30,14 +29,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings, safe_console
 from app.db import LetterRow, PostingRow, ScoreRow, get_engine
-from app.llm import LLMBackend, call_llm, cost_usd, letter_backend
+from app.llm import LLMBackend, call_llm, letter_backend
 from app.profile import PRIVATE_IDENTITY_FIELDS, load_profile, profile_for_llm
 from app.scoring import MAX_DESCRIPTION_CHARS, is_quota_error
 from app.user_config import MissingConfigError
 
 # Bump this whenever SYSTEM_PROMPT or build_prompt changes.
 PROMPT_VERSION = "l2"
-ESTIMATED_OUTPUT_TOKENS = 1200
 
 Language = Literal["fr", "en"]
 LANGUAGES: tuple[Language, ...] = ("fr", "en")
@@ -315,15 +313,6 @@ def postings_without_letter(session: Session) -> list[PostingRow]:
     )
 
 
-def estimate_cost(postings: list[PostingRow], profile: dict[str, Any]) -> Decimal | None:
-    profile_yaml = profile_for_llm(profile)
-    input_tokens = (
-        sum(len(SYSTEM_PROMPT) + len(build_prompt(profile_yaml, p, None)) for p in postings) // 4
-    )
-    model = get_settings().letter_llm[1]
-    return cost_usd(model, input_tokens, ESTIMATED_OUTPUT_TOKENS * len(postings))
-
-
 def print_letter(posting: PostingRow, letter: LetterRow) -> None:
     print(f"\n=== {posting.company} | {posting.title}  (letter {letter.id})\n")
     print(letter.body)
@@ -347,7 +336,7 @@ def main() -> int:
         default=DEFAULT_LANGUAGE,
         help="Language of the letters (default: fr).",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Show count and estimated cost.")
+    parser.add_argument("--dry-run", action="store_true", help="Count only, no LLM call.")
     args = parser.parse_args()
 
     try:
@@ -370,13 +359,8 @@ def main() -> int:
             print("Cannot reach the database: start it with `docker compose up -d db`.")
             return 1
 
-        estimate = estimate_cost(postings, profile)
-        estimate_text = f"~${estimate:.4f}" if estimate is not None else "unknown (no price)"
         provider, model = get_settings().letter_llm
-        print(
-            f"{len(postings)} letter(s) to draft with {provider}/{model}, "
-            f"estimated cost {estimate_text}"
-        )
+        print(f"{len(postings)} letter(s) to draft with {provider}/{model}")
         if args.dry_run or not postings:
             return 0
 

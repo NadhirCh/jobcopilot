@@ -26,7 +26,7 @@ agreement on a **gold set**: real postings that you label by hand before any mod
 4. **Iterate on the dev set only:**
 
    ```bash
-   uv run python -m app.evaluate --split dev --dry-run     # estimated cost, no LLM call
+   uv run python -m app.evaluate --split dev --dry-run     # count and setup check, no LLM call
    uv run python -m app.evaluate --split dev
    ```
 
@@ -54,7 +54,7 @@ personal.
 - **Costly mistakes**, counted apart: a posting you would apply to that the model skips (you never see
   it), and a posting you would skip that the model recommends.
 - **Fit-band agreement and bias**: does the model score higher or lower than you on average?
-- **Cost and latency** per posting, from the `llm_calls` log.
+- **Latency** per posting, from the `llm_calls` log.
 - **Every disagreement**, with your reason next to the model's.
 
 A JSON copy of each run is saved in `data/eval/runs/`, so prompt versions can be compared later.
@@ -69,27 +69,36 @@ Model `gemini-3.5-flash-lite`, temperature 0, one posting per call. Gold set of 
 | v1 | 65% | First prompt |
 | v2 | 70% | Profile preferences applied strictly; role family checked first; `maybe` kept for real uncertainty |
 | v3 | 80% | Title seniority separated from years of experience asked; temperature 0 |
-| **v4** | 75% | When unsure between `skip` and `maybe`, choose `maybe` |
+| v4 | 75% | When unsure between `skip` and `maybe`, choose `maybe` |
+| **v5** | 85% | The LLM only extracts facts (role match, title level, years asked, contract, location, salary, missing skills); rules in `app/decision.py` decide |
 
 Dev numbers are recomputed with the current labels. One dev label was corrected after the first runs
 (an end-of-studies internship labeled `apply`, against the profile's own "no internship" rule), which
 makes the v1 to v3 numbers slightly optimistic.
 
-**v4 was kept** although v3 scored higher on dev. The rule, written down *before* the run, was: fewest
+**Label change for the years rule (v5).** The profile owner set an explicit rule: 3 or more years of
+experience asked above theirs is a `skip`. It was applied to every gold posting from the years
+written in the posting text (not from model output): three labels became `skip` (two dev, one
+test). The old labels are kept, and v4 is re-graded below with the new ones.
+
+**v4 was kept** over v3 although v3 scored higher on dev. The rule, written down *before* the run, was: fewest
 good postings wrongly skipped, with at least 65% accuracy. A wrong `skip` hides a job for good; a
 wrong `maybe` costs a minute of reading.
 
-**Held-out test set (v4, run once):**
+**Held-out test set (run once per version):**
 
-| Metric | Result |
-|---|---|
-| Decision accuracy | 70% (7/10) |
-| When the labeler was sure | 100% |
-| When the labeler hesitated | 0% (3 postings) |
-| Good postings wrongly skipped | 0 |
-| Bad postings recommended | 0 |
-| Fit-band agreement | 80%, no bias |
-| Cost of the 10 calls | $0.015 |
+| Metric | v4 | **v5** |
+|---|---|---|
+| Decision accuracy | 80% (70% before the label change) | **90% (9/10)** |
+| When the labeler was sure | 100% | 100% |
+| When the labeler hesitated | 33% | 67% (3 postings) |
+| Good postings wrongly skipped | 0 | 0 |
+| Bad postings recommended | 0 | 0 |
+| Fit-band agreement | 90% | 90% |
+
+**v5 is kept:** no good posting wrongly skipped on dev or test, and higher accuracy. Its only test
+disagreement is a borderline posting labeled `maybe` that it rated `apply`. With 10 test postings,
+the gap with v4 is one posting.
 
 ### Lessons
 
@@ -102,3 +111,8 @@ wrong `maybe` costs a minute of reading.
 - With 20 + 10 postings, one posting moves accuracy by 5 or 10 points: look at which postings changed,
   not only at the number.
 - Running the same evaluation twice by mistake gave the same 20 decisions: run-to-run noise is low.
+- **Splitting extraction from decision** removed most errors: each wrong answer now points to one
+  wrong fact (for example a description asking for "a senior profile" read as a senior title) or
+  to a rule, and a rule change can be replayed on stored facts without a single new LLM call.
+- When the rules and the labels disagree, decide which one is right, then change it everywhere and
+  write it down; never only for the postings the model got wrong.

@@ -7,6 +7,10 @@ Usage:
     uv run python -m app.ingest --source lever       # one source
     uv run python -m app.ingest --company stripe     # one company (its ATS token)
     uv run python -m app.ingest --dry-run            # collect without writing to the database
+    uv run python -m app.ingest --no-score           # collect only, no LLM call
+
+New and updated postings are scored right after collection (newest first, at most
+SCORE_LIMIT_PER_RUN per run; the rest waits for the next run).
 """
 
 import argparse
@@ -19,9 +23,10 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import safe_console
+from app.config import get_settings, safe_console
 from app.db import PostingRow, get_engine
 from app.models import Posting, Source
+from app.scoring import score_pending
 from app.sources import ATS_FETCHERS, france_travail
 from app.sources.common import make_client
 from app.user_config import (
@@ -145,6 +150,7 @@ def main() -> int:
     )
     parser.add_argument("--company", help="ATS token of a single company (e.g. stripe).")
     parser.add_argument("--dry-run", action="store_true", help="Do not write to the database.")
+    parser.add_argument("--no-score", action="store_true", help="Do not score after collecting.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -166,14 +172,21 @@ def main() -> int:
             company_token=args.company,
             dry_run=args.dry_run,
         )
-
-    print(
-        f"\nFetched: {stats.fetched} | kept: {stats.kept} | new: {stats.new} | "
-        f"updated: {stats.updated} | unchanged: {stats.unchanged}"
-    )
-    for error in stats.errors:
-        print(f"ERROR {error}")
-    return 0
+        print(
+            f"\nFetched: {stats.fetched} | kept: {stats.kept} | new: {stats.new} | "
+            f"updated: {stats.updated} | unchanged: {stats.unchanged}"
+        )
+        for error in stats.errors:
+            print(f"ERROR {error}")
+        if args.dry_run or args.no_score:
+            return 0
+        settings = get_settings()
+        pending = score_pending(
+            session, limit=settings.score_limit_per_run, delay=settings.score_delay
+        )
+        if pending.left:
+            print(f"{pending.left} posting(s) still unscored: the next collection continues.")
+    return 1 if pending.problem else 0
 
 
 if __name__ == "__main__":

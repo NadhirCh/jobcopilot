@@ -7,10 +7,10 @@ from typing import Annotated, Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.db import LetterRow, PostingRow, ScoreRow, get_session
+from app.db import LetterRow, PostingRow, RunRow, ScoreRow, get_session
 from app.letters import (
     DEFAULT_LANGUAGE,
     Language,
@@ -22,7 +22,7 @@ from app.letters import (
 from app.llm import default_backend, letter_backend
 from app.manual import ManualPostingError, add_posting, build_posting
 from app.profile import load_profile, profile_for_llm
-from app.scoring import score_posting
+from app.scoring import latest_scores, score_posting
 from app.sources.common import make_client
 
 router = APIRouter(prefix="/api")
@@ -109,10 +109,22 @@ class ManualResult(BaseModel):
     score_error: str | None = None
 
 
+class RunSummary(BaseModel):
+    started_at: datetime
+    finished_at: datetime | None
+    new: int
+    updated: int
+    scored: int
+    failures: int
+    unscored_left: int
+    problem: str | None
+
+
 class Stats(BaseModel):
     postings: int
     by_decision: dict[str, int]
     by_status: dict[str, int]
+    last_run: RunSummary | None = None  # the latest automatic collection
 
 
 class Letter(BaseModel):
@@ -159,17 +171,6 @@ def to_letter(letter: LetterRow, posting: PostingRow) -> Letter:
     )
 
 
-def latest_scores() -> Select[ScoreRow]:
-    """The most recent score of each posting (so a new prompt version replaces older scores)."""
-    ranked = select(
-        ScoreRow.id,
-        func.row_number()
-        .over(partition_by=ScoreRow.posting_id, order_by=ScoreRow.created_at.desc())
-        .label("rank"),
-    ).subquery()
-    return select(ScoreRow).join(ranked, ranked.c.id == ScoreRow.id).where(ranked.c.rank == 1)
-
-
 def to_summary(posting: PostingRow, score: ScoreRow | None) -> PostingSummary:
     return PostingSummary(
         id=posting.id,
@@ -199,6 +200,9 @@ def list_postings(
     min_score: Annotated[int, Query(ge=0, le=100)] = 0,
     company: str | None = None,
     q: Annotated[str | None, Query(description="Text to find in the title")] = None,
+    since: Annotated[
+        datetime | None, Query(description="Only postings first seen at or after this time")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> PostingPage:
@@ -220,6 +224,8 @@ def list_postings(
         query = query.where(func.lower(PostingRow.company) == company.lower())
     if q:
         query = query.where(PostingRow.title.ilike(f"%{q}%"))
+    if since:
+        query = query.where(PostingRow.first_seen_at >= as_utc(since))
 
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = session.execute(
@@ -233,6 +239,11 @@ def list_postings(
     scores = {s.id: s for s in session.scalars(select(ScoreRow).where(ScoreRow.id.in_(score_ids)))}
     items = [to_summary(posting, scores.get(score_id)) for posting, score_id in rows]
     return PostingPage(total=total, items=items)
+
+
+def as_utc(moment: datetime) -> datetime:
+    """A time without a time zone is taken as UTC."""
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 def get_posting(session: Session, posting_id: str) -> PostingRow:
@@ -375,4 +386,10 @@ def stats(session: SessionDep) -> Stats:
         session.execute(select(PostingRow.status, func.count()).group_by(PostingRow.status)).all()
     )
     total = session.scalar(select(func.count()).select_from(PostingRow)) or 0
-    return Stats(postings=total, by_decision=by_decision, by_status=by_status)
+    run = session.scalars(select(RunRow).order_by(RunRow.started_at.desc()).limit(1)).first()
+    return Stats(
+        postings=total,
+        by_decision=by_decision,
+        by_status=by_status,
+        last_run=RunSummary.model_validate(run, from_attributes=True) if run else None,
+    )
