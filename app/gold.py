@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from app.config import PROJECT_ROOT
+from app.config import PROJECT_ROOT, safe_console
 
 GOLD_DIR = PROJECT_ROOT / "data" / "gold"
 TEST_SIZE = 10
@@ -181,6 +181,7 @@ def write_split(gold_dir: Path = GOLD_DIR) -> str:
 
 
 def main() -> int:
+    safe_console()
     parser = argparse.ArgumentParser(description="Gold set tools.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="Validate labels.csv and the posting files.")

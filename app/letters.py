@@ -28,9 +28,9 @@ from sqlalchemy import exists, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import get_settings
+from app.config import get_settings, safe_console
 from app.db import LetterRow, PostingRow, ScoreRow, get_engine
-from app.llm import LLMBackend, call_llm, cost_usd, default_backend
+from app.llm import LLMBackend, call_llm, cost_usd, letter_backend
 from app.profile import PRIVATE_IDENTITY_FIELDS, load_profile, profile_for_llm
 from app.scoring import MAX_DESCRIPTION_CHARS, is_quota_error
 from app.user_config import MissingConfigError
@@ -266,7 +266,8 @@ def write_letter(
         system=SYSTEM_PROMPT,
         purpose=f"letter:{PROMPT_VERSION}",
         response_schema=LetterOutput,
-        backend=backend,
+        model=get_settings().letter_llm[1],
+        backend=backend or letter_backend(),
     )
     output = parse_output(call.response or "")
     issues = check_grounding(output, profile, posting)
@@ -319,7 +320,7 @@ def estimate_cost(postings: list[PostingRow], profile: dict[str, Any]) -> Decima
     input_tokens = (
         sum(len(SYSTEM_PROMPT) + len(build_prompt(profile_yaml, p, None)) for p in postings) // 4
     )
-    model = get_settings().llm_model
+    model = get_settings().letter_llm[1]
     return cost_usd(model, input_tokens, ESTIMATED_OUTPUT_TOKENS * len(postings))
 
 
@@ -333,6 +334,7 @@ def print_letter(posting: PostingRow, letter: LetterRow) -> None:
 
 
 def main() -> int:
+    safe_console()
     parser = argparse.ArgumentParser(description="Draft cover letters for interested postings.")
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--posting", help="Id of one posting (marked interested).")
@@ -370,12 +372,16 @@ def main() -> int:
 
         estimate = estimate_cost(postings, profile)
         estimate_text = f"~${estimate:.4f}" if estimate is not None else "unknown (no price)"
-        print(f"{len(postings)} letter(s) to draft, estimated cost {estimate_text}")
+        provider, model = get_settings().letter_llm
+        print(
+            f"{len(postings)} letter(s) to draft with {provider}/{model}, "
+            f"estimated cost {estimate_text}"
+        )
         if args.dry_run or not postings:
             return 0
 
         try:
-            backend = default_backend()
+            backend = letter_backend()
         except RuntimeError as exc:
             print(f"LLM setup problem: {exc}")
             return 1

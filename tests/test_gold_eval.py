@@ -154,3 +154,12 @@ def test_predict_success_is_logged(session: Session) -> None:
 def test_predict_invalid_output_is_an_error(session: Session) -> None:
     p = evaluate.predict(session, GOLD, "tracks: {}\n", "dev", FakeBackend("nope"))
     assert p.decision is None and p.error is not None
+
+
+def test_predict_stops_the_run_on_quota_errors(session: Session) -> None:
+    from tests.test_scoring import FailingBackend, QuotaError
+
+    with pytest.raises(QuotaError):
+        evaluate.predict(
+            session, GOLD, "tracks: {}\n", "dev", FailingBackend([QuotaError("quota")])
+        )

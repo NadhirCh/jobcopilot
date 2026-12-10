@@ -20,7 +20,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import PROJECT_ROOT, get_settings
+from app.config import PROJECT_ROOT, get_settings, safe_console
 from app.db import PostingRow, get_engine
 from app.gold import GOLD_DIR as DEFAULT_GOLD_DIR
 from app.gold import (
@@ -41,6 +41,7 @@ from app.scoring import (
     ScoreOutput,
     ScoringError,
     build_prompt,
+    is_quota_error,
     parse_output,
 )
 from app.user_config import MissingConfigError
@@ -95,6 +96,8 @@ def predict(
         )
     except Exception as exc:
         session.rollback()
+        if is_quota_error(exc):
+            raise  # every later call would fail too: stop the run instead of scoring errors
         prediction.error = f"{type(exc).__name__}: {exc}"
         return prediction
     prediction.cost_usd = float(call.cost_usd) if call.cost_usd is not None else None
@@ -252,6 +255,7 @@ def write_report(
 
 
 def main() -> int:
+    safe_console()
     parser = argparse.ArgumentParser(description="Evaluate scoring against your gold set.")
     parser.add_argument("--split", choices=["dev", "test"], default="dev")
     parser.add_argument("--milestone", action="store_true", help="Required to use the test split.")
@@ -296,7 +300,12 @@ def main() -> int:
     predictions: list[Prediction] = []
     with sessionmaker(get_engine())() as session:
         for gold in golds:
-            prediction = predict(session, gold, profile_yaml, args.split, backend)
+            try:
+                prediction = predict(session, gold, profile_yaml, args.split, backend)
+            except Exception as exc:
+                print(f"\nQuota or rate limit reached after {len(predictions)} postings: {exc}")
+                print("No report written (it would be incomplete). Rerun later.")
+                return 1
             predictions.append(prediction)
             shown = prediction.decision or f"ERROR ({prediction.error})"
             print(f"  {gold.id}  {shown}  {gold.title}")

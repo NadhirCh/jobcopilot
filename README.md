@@ -120,7 +120,7 @@ flowchart LR
 | Data | PostgreSQL 17, SQLAlchemy 2 (typed ORM), Alembic (migrations) |
 | Validation and settings | Pydantic v2, pydantic-settings |
 | HTTP | httpx (timeouts, retries, mock transport in tests) |
-| LLM | Google Gemini (`google-genai`) by default, Anthropic Claude (`anthropic`) as an alternative, behind one interface |
+| LLM | Google Gemini (`google-genai`) by default; Anthropic Claude (`anthropic`) or Groq (free tier) as alternatives, behind one interface |
 | Packaging | uv, with every dependency version pinned in `uv.lock` |
 | Containers | Docker (non-root image), Docker Compose (app and database with a health check) |
 | Quality | Ruff, mypy, pytest (no network and no database server needed), pre-commit |

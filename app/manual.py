@@ -22,6 +22,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.config import safe_console
 from app.db import PostingRow, get_engine
 from app.ingest import IngestStats, store_postings
 from app.llm import default_backend
@@ -166,6 +167,7 @@ def build_posting(
 
 
 def main() -> int:
+    safe_console()
     parser = argparse.ArgumentParser(description="Add a posting by hand.")
     parser.add_argument("--url", help="Greenhouse, Lever or Ashby job URL (or the original link).")
     parser.add_argument("--title")

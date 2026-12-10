@@ -21,7 +21,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import get_settings
+from app.config import get_settings, safe_console
 from app.db import LLMCall, PostingRow, ScoreRow, get_engine
 from app.llm import LLMBackend, call_llm, cost_usd, default_backend
 from app.profile import load_profile, profile_for_llm
@@ -241,6 +241,7 @@ def score_many(
 
 
 def main() -> int:
+    safe_console()
     parser = argparse.ArgumentParser(description="Score collected postings against your profile.")
     parser.add_argument("--limit", type=int, default=20, help="Postings to score (default 20).")
     parser.add_argument("--all", action="store_true", help="Score every unscored posting.")

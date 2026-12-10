@@ -43,7 +43,7 @@ cp .env.example .env                                     # API keys
 | `config/profile.yaml` | Your experience, skills, education, the kinds of roles you want (*tracks*), locations, contract types, minimum salary and dealbreakers. It is the only source of truth about you: cover letters will never claim anything that is not in it. |
 | `config/companies.yaml` | The companies to follow, with their job board (`greenhouse`, `lever` or `ashby`) and board token. The template explains how to find a token. |
 | `config/search.yaml` | Your **domain**: accepted locations, remote regions, job-title keywords to include or exclude, and (optionally) France Travail keywords and region. |
-| `.env` | `GOOGLE_API_KEY` (for scoring) and, optionally, France Travail API credentials. |
+| `.env` | The LLM key (`GOOGLE_API_KEY` by default, or `GROQ_API_KEY`) and, optionally, France Travail API credentials. |
 
 **Matching rules in `search.yaml`:** terms are case-insensitive whole words (`data` matches
 "Data Engineer" but not "Database"); end a term with `*` to match any ending (`develop*` matches
@@ -54,6 +54,24 @@ cp .env.example .env                                     # API keys
 is `gemini-3.5-flash-lite` (cheap and fast); change it with `LLM_MODEL`. To use Anthropic Claude
 instead, set `LLM_PROVIDER=anthropic`, a Claude model in `LLM_MODEL`, and `ANTHROPIC_API_KEY` (or run
 `ant auth login`).
+
+**Groq (free tier).** Create a key at [console.groq.com](https://console.groq.com/keys), then set
+`LLM_PROVIDER=groq`, `LLM_MODEL=openai/gpt-oss-120b` and `GROQ_API_KEY` in `.env`. Answers are very
+fast, but the free tier has small per-minute and daily token limits: a short limit is waited out
+automatically, and a run stops cleanly when the daily quota is used up (rerun the next day). The
+cost logged in `llm_calls` is the paid-tier price; on the free tier nothing is charged. Measure a
+new model on your dev set (`app.evaluate`) before relying on its decisions.
+
+**A different provider for letters.** `LETTER_PROVIDER` (and optionally `LETTER_MODEL`) sends cover
+letters to another provider than scoring, for example scoring on Gemini and letters on Groq:
+
+```bash
+LLM_PROVIDER=gemini
+LETTER_PROVIDER=groq
+```
+
+Both keys must then be in `.env`. Without `LETTER_PROVIDER`, letters use `LLM_PROVIDER` and
+`LLM_MODEL`.
 
 **France Travail is optional.** Create an application on [francetravail.io](https://francetravail.io),
 subscribe it to the *Offres d'emploi v2* API, put its credentials in `.env` and set
@@ -149,7 +167,8 @@ text: JobCopilot does not scrape web pages and never logs in anywhere.
 
 Mark a posting **interested** (`i` on the review page), then use **Draft a cover letter** in its
 detail panel, after choosing the language (**Français** by default, or **English**): one LLM
-call, about $0.003. The draft appears in an editable text box, with **Save edits** and **Copy**; **Redraft** writes a new one (earlier drafts are kept in the
+call, about $0.003 on Gemini (free on Groq's free tier). The draft appears in an editable text
+box, with **Save edits** and **Copy**; **Redraft** writes a new one (earlier drafts are kept in the
 database).
 
 How the draft stays honest:

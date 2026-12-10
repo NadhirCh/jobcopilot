@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.config import safe_console
 from app.db import PostingRow, get_engine
 from app.models import Posting, Source
 from app.sources import ATS_FETCHERS, france_travail
@@ -134,6 +135,7 @@ def run(
 
 
 def main() -> int:
+    safe_console()
     parser = argparse.ArgumentParser(description="Collect job postings.")
     parser.add_argument(
         "--source",

@@ -19,7 +19,7 @@ from app.letters import (
     save_edits,
     write_letter,
 )
-from app.llm import default_backend
+from app.llm import default_backend, letter_backend
 from app.manual import ManualPostingError, add_posting, build_posting
 from app.profile import load_profile, profile_for_llm
 from app.scoring import score_posting
@@ -52,7 +52,7 @@ def get_letter_writer() -> LetterWriter:
     """Drafts a letter with your profile and the configured LLM (replaced in tests)."""
 
     def writer(session: Session, posting: PostingRow, language: Language) -> LetterRow:
-        return write_letter(session, posting, load_profile(), default_backend(), language=language)
+        return write_letter(session, posting, load_profile(), letter_backend(), language=language)
 
     return writer
 
