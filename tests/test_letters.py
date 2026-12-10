@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app import letters
 from app.api import get_letter_writer
 from app.db import LetterRow, LLMCall, PostingRow
-from app.letters import LetterOutput, NotInterestedError, write_letter
+from app.letters import Language, LetterOutput, NotInterestedError, write_letter
 from app.main import app
 from tests.test_api import add_posting, add_score
 from tests.test_scoring import FakeBackend
@@ -75,7 +75,7 @@ def test_letter_is_stored_signed_locally_and_grounded(session: Session) -> None:
     posting = interested(session)
     add_score(session, posting, 85, "apply")
     backend = FakeBackend(json.dumps(GOOD_LETTER))
-    letter = write_letter(session, posting, PROFILE, backend)
+    letter = write_letter(session, posting, PROFILE, backend, language="en")
 
     assert letter.issues == []
     assert letter.body.startswith("Dear Hiring Team,")
@@ -96,6 +96,14 @@ def test_track_comes_from_the_latest_score(session: Session) -> None:
     letter = write_letter(session, posting, PROFILE, backend)
     assert letter.track is not None
     assert f"profile track: {letter.track}" in backend.prompts[0]
+
+
+def test_letter_in_the_wrong_language_is_flagged(session: Session) -> None:
+    posting = interested(session)
+    backend = FakeBackend(json.dumps(GOOD_LETTER))  # an English letter
+    letter = write_letter(session, posting, PROFILE, backend, language="fr")
+    assert backend.prompts[0].endswith("Write the letter in French.")
+    assert letter.issues[0].startswith("Asked for French")
 
 
 def test_invented_quote_and_number_are_flagged(session: Session) -> None:
@@ -150,20 +158,31 @@ def test_postings_without_letter(session: Session) -> None:
 def client(session: Session) -> Iterator[TestClient]:
     backend = FakeBackend(json.dumps(GOOD_LETTER))
 
-    def writer(s: Session, posting: PostingRow) -> LetterRow:
-        return write_letter(s, posting, PROFILE, backend)
+    def writer(s: Session, posting: PostingRow, language: Language) -> LetterRow:
+        return write_letter(s, posting, PROFILE, backend, language=language)
 
     app.dependency_overrides[get_letter_writer] = lambda: writer
     with TestClient(app) as test_client:
+        test_client.backend = backend  # type: ignore[attr-defined]
         yield test_client
     app.dependency_overrides.clear()
+
+
+def test_api_language_defaults_to_french(client: TestClient, session: Session) -> None:
+    interested(session)
+    client.post("/api/postings/p1/letter")
+    client.post("/api/postings/p1/letter", json={"language": "en"})
+    prompts = client.backend.prompts  # type: ignore[attr-defined]
+    assert prompts[0].endswith("Write the letter in French.")
+    assert prompts[1].endswith("Write the letter in English.")
+    assert client.post("/api/postings/p1/letter", json={"language": "de"}).status_code == 422
 
 
 def test_api_letter_lifecycle(client: TestClient, session: Session) -> None:
     interested(session)
     assert client.get("/api/postings/p1/letter").status_code == 404
 
-    drafted = client.post("/api/postings/p1/letter")
+    drafted = client.post("/api/postings/p1/letter", json={"language": "en"})
     assert drafted.status_code == 201
     assert drafted.json()["edited"] is False
     assert drafted.json()["issues"] == []

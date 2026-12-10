@@ -117,7 +117,9 @@
 <script>
 // All text from postings is inserted with textContent, never as HTML.
 const PAGE = 30;
-const state = { offset: 0, total: 0, items: [], selected: null };
+const DEFAULT_DECISIONS = ["apply", "maybe"];
+const DEFAULT_STATUS = "new";
+const state = { offset: 0, total: 0, items: [], selected: null, letterDirty: false };
 const $ = (sel) => document.querySelector(sel);
 
 function el(tag, attrs = {}, ...children) {
@@ -145,6 +147,59 @@ function query() {
   return params;
 }
 
+// ---------- The address bar mirrors the filters, the page and the selected posting ----------
+// Only values that differ from the defaults are written, so the plain URL is the default view.
+
+function urlParams() {
+  const form = new FormData($("#filters"));
+  const params = new URLSearchParams();
+  const decisions = form.getAll("decision");
+  if (decisions.join() !== DEFAULT_DECISIONS.join()) {
+    if (decisions.length) for (const d of decisions) params.append("decision", d);
+    else params.set("decision", "all");
+  }
+  const status = form.get("status");
+  if (status !== DEFAULT_STATUS) params.set("status", status || "all");
+  for (const key of ["min_score", "q", "company"]) {
+    const value = String(form.get(key) || "").trim();
+    if (value && value !== "0") params.set(key, value);
+  }
+  if (state.offset) params.set("page", state.offset / PAGE + 1);
+  if (state.selected) params.set("posting", state.selected);
+  return params;
+}
+
+// "push" adds a step to the browser history (Back returns to it), "replace" updates it in place.
+function writeUrl(mode) {
+  const search = urlParams().toString();
+  const target = search ? `?${search}` : "";
+  if (target === location.search) return;
+  history[mode === "push" ? "pushState" : "replaceState"](null, "", target || location.pathname);
+}
+
+function readUrl() {
+  const params = new URLSearchParams(location.search);
+  const form = $("#filters");
+  const decisions = params.getAll("decision");
+  const wanted = decisions.length ? decisions : DEFAULT_DECISIONS;
+  for (const box of form.querySelectorAll('input[name="decision"]')) box.checked = wanted.includes(box.value);
+  const status = params.get("status") ?? DEFAULT_STATUS;
+  const statusBox = form.elements.status;
+  statusBox.value = status === "all" ? "" : status;
+  if (statusBox.selectedIndex < 0) statusBox.value = DEFAULT_STATUS;  // unknown value in the URL
+  form.elements.min_score.value = params.get("min_score") || "0";
+  form.elements.q.value = params.get("q") || "";
+  form.elements.company.value = params.get("company") || "";
+  const page = Number.parseInt(params.get("page") || "1", 10);
+  state.offset = Number.isInteger(page) && page > 1 ? (page - 1) * PAGE : 0;
+  state.selected = params.get("posting");
+}
+
+async function openFromUrl() {
+  readUrl();
+  await loadList({ pinned: state.selected });
+}
+
 async function api(path, options) {
   const response = await fetch(path, options);
   if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
@@ -160,13 +215,23 @@ async function loadStats() {
     `rejected ${st.rejected || 0}`;
 }
 
-async function loadList() {
+// pinned: a posting opened from the URL stays open even if the filters do not list it.
+// autoSelect: open the first posting when the selected one is not in the list.
+async function loadList({ pinned = null, autoSelect = true } = {}) {
   const page = await api(`/api/postings?${query()}`);
   state.total = page.total;
   state.items = page.items;
+  // A page number past the end (an old link, or the last posting of a page handled): go back.
+  if (!state.items.length && state.offset > 0) {
+    state.offset = Math.max(0, Math.floor((state.total - 1) / PAGE) * PAGE);
+    return loadList({ pinned, autoSelect });
+  }
   renderList();
-  if (state.items.length && !state.items.some((p) => p.id === state.selected)) select(state.items[0].id);
-  if (!state.items.length) { state.selected = null; renderEmptyDetail(); }
+  if (pinned) return select(pinned, "replace");
+  if (!autoSelect) return;
+  if (!state.items.length) { state.selected = null; renderEmptyDetail(); writeUrl("replace"); return; }
+  if (!state.items.some((p) => p.id === state.selected)) return select(state.items[0].id, "replace");
+  writeUrl("replace");
 }
 
 function renderList() {
@@ -174,10 +239,11 @@ function renderList() {
   list.replaceChildren();
   if (!state.items.length) list.append(el("div", { class: "empty" }, "No posting matches these filters."));
   for (const p of state.items) {
-    const done = p.status !== "new";
+    // Faded once handled; "interested" is still in progress, so it stays fully visible.
+    const done = p.status === "rejected" || p.status === "applied";
     list.append(el("div", {
         class: `item${p.id === state.selected ? " selected" : ""}${done ? " done" : ""}`,
-        onclick: () => select(p.id),
+        onclick: () => select(p.id, "push"),
       },
       el("div", { class: "score" }, p.score ?? "–"),
       el("div", {},
@@ -185,7 +251,7 @@ function renderList() {
         el("div", { class: "meta" }, `${p.company} · ${p.location || "location not stated"}`),
         el("div", {}, badge(p.decision || "unscored", p.decision || "unscored"),
           p.source === "manual" ? badge("manual", "manual") : null,
-          done ? badge(p.status, "status") : null,
+          p.status !== "new" ? badge(p.status, "status") : null,
           p.track ? el("span", { class: "meta" }, p.track) : null),
       ),
     ));
@@ -200,10 +266,20 @@ function renderEmptyDetail() {
   $("#detail").replaceChildren(el("div", { class: "empty" }, "Select a posting to see why it was scored this way."));
 }
 
-async function select(id) {
+async function select(id, mode = "push") {
   state.selected = id;
+  state.letterDirty = false;
   renderList();
-  const p = await api(`/api/postings/${encodeURIComponent(id)}`);
+  writeUrl(mode);
+  let p;
+  try {
+    p = await api(`/api/postings/${encodeURIComponent(id)}`);
+  } catch (e) {
+    if (state.selected !== id) return;
+    const reason = e.message.startsWith("404") ? "This posting no longer exists." : e.message;
+    $("#detail").replaceChildren(el("div", { class: "empty" }, reason));
+    return;
+  }
   if (state.selected !== id) return;
   const actions = el("div", { class: "actions" });
   for (const status of ["interested", "rejected", "applied", "new"]) {
@@ -235,6 +311,7 @@ async function select(id) {
     letterBox,
     el("div", { class: "description" }, p.description),
   ].filter((child) => child != null));
+  $("#detail").scrollTop = 0;  // a new posting starts at its top
 }
 
 async function loadLetter(p, box) {
@@ -246,14 +323,20 @@ async function loadLetter(p, box) {
 function renderLetter(p, box, letter) {
   if (state.selected !== p.id) return;
   const error = el("div", { class: "error" });
+  const language = el("select", { "aria-label": "Letter language" },
+    el("option", { value: "fr" }, "Français"), el("option", { value: "en" }, "English"));
+  language.value = letter && letter.language === "en" ? "en" : "fr";
   const draftButton = el("button", { type: "button", class: letter ? "" : "primary" },
-    letter ? "Redraft" : "Draft a cover letter (one LLM call, about $0.003)");
+    letter ? "Redraft" : "Draft a cover letter");
   draftButton.onclick = async () => {
     draftButton.disabled = true;
     draftButton.textContent = "Drafting…";
     error.textContent = "";
     try {
-      const response = await fetch(`/api/postings/${encodeURIComponent(p.id)}/letter`, { method: "POST" });
+      const response = await fetch(`/api/postings/${encodeURIComponent(p.id)}/letter`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language: language.value }),
+      });
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : `Error ${response.status}`);
       renderLetter(p, box, result);
@@ -265,10 +348,11 @@ function renderLetter(p, box, letter) {
   };
   if (!letter) {
     box.replaceChildren(el("h3", {}, "Cover letter"), p.status === "interested"
-      ? el("div", {}, draftButton, error)
+      ? el("div", {}, el("div", { class: "actions" }, language, draftButton), error)
       : el("div", { class: "meta" }, "Mark this posting interested (i) to draft a cover letter."));
     return;
   }
+  state.letterDirty = false;
   const text = el("textarea", { "aria-label": "Cover letter" });
   text.value = letter.body;
   const saved = el("span", { class: "meta" });
@@ -279,19 +363,25 @@ function renderLetter(p, box, letter) {
       const result = await api(`/api/postings/${encodeURIComponent(p.id)}/letter`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: text.value }),
       });
+      if (state.selected === p.id) state.letterDirty = false;
       saved.textContent = `Saved ${new Date(result.updated_at).toLocaleTimeString()}`;
     } catch (e) { error.textContent = e.message; }
   };
+  // Edits are saved as soon as the text box loses focus, so moving to another posting keeps them.
+  text.addEventListener("input", () => { state.letterDirty = true; saved.textContent = "Unsaved edits"; });
+  text.addEventListener("change", () => save.onclick());
   const copy = el("button", { type: "button" }, "Copy");
   copy.onclick = async () => {
-    await navigator.clipboard.writeText(text.value);
-    saved.textContent = "Copied to the clipboard";
+    try {
+      await navigator.clipboard.writeText(text.value);
+      saved.textContent = "Copied to the clipboard";
+    } catch (e) { error.textContent = `Could not copy: ${e.message}`; }
   };
   const drafted = new Date(letter.created_at).toLocaleDateString();
   box.replaceChildren(...[
     el("h3", {}, "Cover letter"),
     el("div", { class: "meta" },
-      `Drafted ${drafted} · ${letter.language} · track ${letter.track || "?"} · prompt ${letter.prompt_version}` +
+      `Drafted ${drafted} · ${letter.language === "fr" ? "Français" : letter.language === "en" ? "English" : letter.language} · track ${letter.track || "?"} · prompt ${letter.prompt_version}` +
       (letter.edited ? " · edited by you" : "")),
     letter.posting_changed ? el("div", { class: "warn" }, "The posting changed after this letter was drafted.") : null,
     letter.issues.length
@@ -299,7 +389,8 @@ function renderLetter(p, box, letter) {
           el("ul", { class: "flags" }, ...letter.issues.map((t) => el("li", {}, t))))
       : el("div", { class: "meta" }, "Every fact it uses was found in your profile."),
     text,
-    el("div", { class: "actions" }, save, copy, p.status === "interested" ? draftButton : null, saved),
+    el("div", { class: "actions" }, save, copy,
+      p.status === "interested" ? language : null, p.status === "interested" ? draftButton : null, saved),
     error,
   ].filter((child) => child != null));
 }
@@ -309,16 +400,27 @@ async function setStatus(id, status) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }),
   });
   const index = state.items.findIndex((p) => p.id === id);
-  await Promise.all([loadList(), loadStats()]);
-  // Move on to the next posting, as in an inbox.
-  const next = state.items[Math.min(index, state.items.length - 1)];
-  if (next) await select(next.id);
+  await Promise.all([loadList({ autoSelect: false }), loadStats()]);
+  // Move on to the next posting, as in an inbox: the one that took its place in the list, or the
+  // one after it if it is still listed (status "all").
+  if (!state.items.length) { state.selected = null; renderEmptyDetail(); writeUrl("replace"); return; }
+  const stillListed = state.items.findIndex((p) => p.id === id);
+  const position = stillListed >= 0 ? stillListed + 1 : Math.max(index, 0);
+  const next = state.items[Math.min(position, state.items.length - 1)];
+  await select(next.id, "replace");
 }
 
 function move(step) {
   const index = state.items.findIndex((p) => p.id === state.selected);
   const next = state.items[index + step];
-  if (next) select(next.id);
+  if (next) select(next.id, "replace");
+}
+
+function changePage(offset) {
+  state.offset = offset;
+  state.selected = null;
+  writeUrl("push");
+  loadList().catch(showError);
 }
 
 let timer;
@@ -327,9 +429,13 @@ $("#filters").addEventListener("input", () => {
   timer = setTimeout(() => { state.offset = 0; loadList().catch(showError); }, 250);
 });
 $("#filters").addEventListener("submit", (e) => e.preventDefault());
-$("#prev").onclick = () => { state.offset = Math.max(0, state.offset - PAGE); loadList().catch(showError); };
-$("#next").onclick = () => { state.offset += PAGE; loadList().catch(showError); };
+$("#prev").onclick = () => changePage(Math.max(0, state.offset - PAGE));
+$("#next").onclick = () => changePage(state.offset + PAGE);
+window.addEventListener("popstate", () => openFromUrl().catch(showError));
+window.addEventListener("beforeunload", (e) => { if (state.letterDirty) e.preventDefault(); });
 document.addEventListener("keydown", (e) => {
+  // Ctrl+R, Ctrl+A, Cmd+I… belong to the browser: they must not change a posting's status.
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.matches("input, select, textarea") || !state.selected) return;
   const keys = { j: () => move(1), k: () => move(-1), i: () => setStatus(state.selected, "interested"),
                  r: () => setStatus(state.selected, "rejected"), a: () => setStatus(state.selected, "applied") };
@@ -339,6 +445,7 @@ document.addEventListener("keydown", (e) => {
 function showAddForm() {
   state.selected = null;
   renderList();
+  writeUrl("replace");
   const field = (label, input) => el("div", {}, el("label", {}, label), input);
   const input = (name, type = "text", placeholder = "") => el("input", { name, type, placeholder });
   const error = el("div", { class: "error" });
@@ -355,7 +462,7 @@ function showAddForm() {
       field("Location", input("location"))),
     field("Posting text", el("textarea", { name: "description" })),
     el("label", {}, el("input", { type: "checkbox", name: "score", checked: "" }),
-      " Score it now (one LLM call, about $0.002)"),
+      " Score it now"),
     el("div", { class: "actions" }, submit,
       el("button", { type: "button", onclick: () => { renderEmptyDetail(); loadList().catch(showError); } },
         "Cancel")),
@@ -384,7 +491,7 @@ function showAddForm() {
         return;
       }
       await loadStats();
-      await select(result.posting.id);
+      await select(result.posting.id, "push");
       if (!result.created) $("#detail").prepend(el("div", { class: "warn" }, "Already known: shown below."));
       if (result.score_error) {
         $("#detail").prepend(el("div", { class: "error" }, `Saved, but scoring failed: ${result.score_error}`));
@@ -406,7 +513,7 @@ function showError(error) {
   $("#stats").textContent = `Error: ${error.message}`;
 }
 
-Promise.all([loadStats(), loadList()]).catch(showError);
+Promise.all([loadStats(), openFromUrl()]).catch(showError);
 </script>
 </body>
 </html>

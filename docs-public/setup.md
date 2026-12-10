@@ -148,17 +148,18 @@ text: JobCopilot does not scrape web pages and never logs in anywhere.
 ## Draft a cover letter
 
 Mark a posting **interested** (`i` on the review page), then use **Draft a cover letter** in its
-detail panel: one LLM call, about $0.003. The draft appears in an editable text box, with
-**Save edits** and **Copy**; **Redraft** writes a new one (earlier drafts are kept in the
+detail panel, after choosing the language (**Français** by default, or **English**): one LLM
+call, about $0.003. The draft appears in an editable text box, with **Save edits** and **Copy**; **Redraft** writes a new one (earlier drafts are kept in the
 database).
 
 How the draft stays honest:
 
-- It is written only from your profile and the posting, in the posting's language, framed by the
+- It is written only from your profile and the posting, in the language you chose, framed by the
   track that matched the posting best when it was scored.
 - The model lists every fact about you that it used, with an exact quote from your profile. After
   the call, each quote is looked up in your profile, and each number in the letter is looked up in
-  your profile and the posting. Anything not found appears under **Check before sending**.
+  your profile and the posting. Anything not found appears under **Check before sending**, and so
+  does a letter written in another language than the one asked.
 - Your name, email and phone are never sent to the model: they are added locally as the signature.
 
 From the terminal:
@@ -167,6 +168,7 @@ From the terminal:
 uv run python -m app.letters --posting <posting id>        # draft one letter and print it
 uv run python -m app.letters --all-interested --dry-run    # how many letters, estimated cost
 uv run python -m app.letters --all-interested              # every interested posting without one
+uv run python -m app.letters --posting <posting id> --language en   # in English (default: fr)
 ```
 
 A letter is never sent anywhere: copy it, read it, edit it, and apply yourself.

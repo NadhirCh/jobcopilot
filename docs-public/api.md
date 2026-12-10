@@ -63,7 +63,8 @@ location, URL, source and status, plus `score`, `decision`, `track`, `reasons`, 
 
 ### Cover letters
 
-`POST /api/postings/{id}/letter` answers `201` with the letter, `409` if the posting is not marked
+`POST /api/postings/{id}/letter` takes an optional body `{"language": "fr"}` or
+`{"language": "en"}` (French if omitted). It answers `201` with the letter, `409` if the posting is not marked
 interested (no LLM call is made), `404` if the posting does not exist, and `502` if the model call
 or its answer failed (the call is still logged in `llm_calls`).
 

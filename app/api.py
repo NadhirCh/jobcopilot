@@ -11,7 +11,14 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import LetterRow, PostingRow, ScoreRow, get_session
-from app.letters import NotInterestedError, latest_letter, save_edits, write_letter
+from app.letters import (
+    DEFAULT_LANGUAGE,
+    Language,
+    NotInterestedError,
+    latest_letter,
+    save_edits,
+    write_letter,
+)
 from app.llm import default_backend
 from app.manual import ManualPostingError, add_posting, build_posting
 from app.profile import load_profile, profile_for_llm
@@ -24,7 +31,7 @@ Status = Literal["new", "interested", "rejected", "applied"]
 DecisionFilter = Literal["apply", "maybe", "skip", "unscored"]
 SessionDep = Annotated[Session, Depends(get_session)]
 Scorer = Callable[[Session, PostingRow], ScoreRow]
-LetterWriter = Callable[[Session, PostingRow], LetterRow]
+LetterWriter = Callable[[Session, PostingRow, Language], LetterRow]
 
 
 def get_http_client() -> Iterator[httpx.Client]:
@@ -44,8 +51,8 @@ def get_scorer() -> Scorer:
 def get_letter_writer() -> LetterWriter:
     """Drafts a letter with your profile and the configured LLM (replaced in tests)."""
 
-    def writer(session: Session, posting: PostingRow) -> LetterRow:
-        return write_letter(session, posting, load_profile(), default_backend())
+    def writer(session: Session, posting: PostingRow, language: Language) -> LetterRow:
+        return write_letter(session, posting, load_profile(), default_backend(), language=language)
 
     return writer
 
@@ -127,6 +134,10 @@ class Letter(BaseModel):
 
 class LetterEdit(BaseModel):
     body: str
+
+
+class LetterRequest(BaseModel):
+    language: Language = DEFAULT_LANGUAGE
 
 
 def to_letter(letter: LetterRow, posting: PostingRow) -> Letter:
@@ -320,11 +331,16 @@ def draft_letter(
     posting_id: str,
     session: SessionDep,
     writer: Annotated[LetterWriter, Depends(get_letter_writer)],
+    request: LetterRequest | None = None,
 ) -> Letter:
-    """Draft a new letter (one LLM call). Only for postings you marked interested."""
+    """Draft a new letter (one LLM call), in French unless `{"language": "en"}`.
+
+    Only for postings you marked interested.
+    """
     posting = get_posting(session, posting_id)
+    language = request.language if request else DEFAULT_LANGUAGE
     try:
-        letter = writer(session, posting)
+        letter = writer(session, posting, language)
     except NotInterestedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:  # the failed call is logged in llm_calls

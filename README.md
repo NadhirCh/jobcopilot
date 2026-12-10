@@ -81,9 +81,9 @@ flowchart LR
    fit (0-100), decision (`apply` / `maybe` / `skip`), best matching track, reasons and red flags.
 4. **Review.** A web page lists postings best score first. You mark each one interested, rejected or
    applied. A posting found elsewhere can be added by pasting its text or its job-board link.
-5. **Draft.** For a posting you mark interested, the LLM drafts a cover letter in the posting's
-   language and lists every profile fact it used, each with an exact quote. Quotes and numbers that
-   cannot be found in your profile (or the posting) are shown as warnings. Your name, email and
+5. **Draft.** For a posting you mark interested, the LLM drafts a cover letter in French or
+   English (your choice) and lists every profile fact it used, each with an exact quote. Quotes
+   and numbers that cannot be found in your profile (or the posting) are shown as warnings. Your name, email and
    phone are added locally as the signature: they are never sent to the model. You edit the draft
    and send it yourself.
 
@@ -183,7 +183,8 @@ Then open <http://localhost:8000> to review your matches.
 
 - **Never committed:** `config/*.yaml` (except the templates), `.env`, `data/`. A gitleaks pre-commit
   hook blocks commits containing API keys, and CI scans the whole git history on every push.
-- **Never in the Docker image:** `config/`, `.env`, `data/` (see `.dockerignore`).
+- **Never in the Docker image:** `config/`, `.env`, `data/` (see `.dockerignore`). The app container
+  reads `config/` through a read-only mount at run time.
 - **What leaves your machine:** requests to the job boards you list and, when scoring, your profile and
   each posting, sent to the LLM provider you chose. Contact details (name, email, phone, LinkedIn,
   GitHub) are removed from the profile first.

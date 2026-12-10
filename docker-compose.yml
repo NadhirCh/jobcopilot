@@ -8,6 +8,9 @@ services:
         required: false
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobcopilot}:${POSTGRES_PASSWORD:-jobcopilot}@db:5432/${POSTGRES_DB:-jobcopilot}
+    volumes:
+      # Your profile and lists, read-only at run time: never copied into the image.
+      - ./config:/app/config:ro
     depends_on:
       db:
         condition: service_healthy

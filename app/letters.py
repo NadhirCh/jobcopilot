@@ -11,6 +11,7 @@ Usage:
     uv run python -m app.letters --posting <posting id>       # draft one letter and print it
     uv run python -m app.letters --all-interested --dry-run   # how many letters, estimated cost
     uv run python -m app.letters --all-interested             # interested postings without one
+    uv run python -m app.letters --posting <id> --language en # in English (default: French)
 """
 
 import argparse
@@ -20,7 +21,7 @@ import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exists, select
@@ -35,8 +36,13 @@ from app.scoring import MAX_DESCRIPTION_CHARS, is_quota_error
 from app.user_config import MissingConfigError
 
 # Bump this whenever SYSTEM_PROMPT or build_prompt changes.
-PROMPT_VERSION = "l1"
+PROMPT_VERSION = "l2"
 ESTIMATED_OUTPUT_TOKENS = 1200
+
+Language = Literal["fr", "en"]
+LANGUAGES: tuple[Language, ...] = ("fr", "en")
+DEFAULT_LANGUAGE: Language = "fr"
+LANGUAGE_NAMES: dict[str, str] = {"fr": "French", "en": "English"}
 
 
 class Claim(BaseModel):
@@ -68,7 +74,7 @@ leave it out.
 - About the company and the role, use only what the posting says.
 - For every fact about the candidate that you use, add a claim with an exact quote copied \
 character for character from ONE value of the profile (one field or one list item), short.
-- Write in the language of the posting (French posting: French letter; otherwise English). \
+- Write in the language named in the request, whatever the language of the posting. \
 Put its ISO 639-1 code in `language`.
 - Structure: 3 or 4 short paragraphs, 220 to 350 words in total. Why this role (one or two \
 concrete points from the posting), what the candidate brings (the 2 or 3 most relevant \
@@ -111,7 +117,12 @@ def latest_letter(session: Session, posting_id: str) -> LetterRow | None:
     ).first()
 
 
-def build_prompt(profile_yaml: str, posting: PostingRow, track: str | None) -> str:
+def build_prompt(
+    profile_yaml: str,
+    posting: PostingRow,
+    track: str | None,
+    language: Language = DEFAULT_LANGUAGE,
+) -> str:
     description = posting.description
     if len(description) > MAX_DESCRIPTION_CHARS:
         description = description[:MAX_DESCRIPTION_CHARS] + "\n[... truncated]"
@@ -130,7 +141,8 @@ def build_prompt(profile_yaml: str, posting: PostingRow, track: str | None) -> s
         f"Location: {posting.location or 'not stated'}\n\n"
         f"{description}\n"
         "</job_posting>\n\n"
-        f"{track_line}"
+        f"{track_line}\n"
+        f"Write the letter in {LANGUAGE_NAMES[language]}."
     )
 
 
@@ -240,6 +252,7 @@ def write_letter(
     profile: dict[str, Any],
     backend: LLMBackend | None = None,
     track: str | None = None,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> LetterRow:
     """Draft a letter for a posting you marked interested. The LLM call is always logged."""
     if posting.status != "interested":
@@ -249,13 +262,18 @@ def write_letter(
         track = score.track if score else None
     call = call_llm(
         session,
-        build_prompt(profile_for_llm(profile), posting, track),
+        build_prompt(profile_for_llm(profile), posting, track, language),
         system=SYSTEM_PROMPT,
         purpose=f"letter:{PROMPT_VERSION}",
         response_schema=LetterOutput,
         backend=backend,
     )
     output = parse_output(call.response or "")
+    issues = check_grounding(output, profile, posting)
+    if output.language.lower() != language:
+        issues.insert(
+            0, f"Asked for {LANGUAGE_NAMES[language]}, the model answered in another language."
+        )
     row = LetterRow(
         posting_id=posting.id,
         content_hash=posting.content_hash,
@@ -265,7 +283,7 @@ def write_letter(
         language=output.language.lower()[:10],
         body=assemble(output, profile),
         claims=[claim.model_dump() for claim in output.claims],
-        issues=check_grounding(output, profile, posting),
+        issues=issues,
         llm_call_id=call.id,
     )
     session.add(row)
@@ -321,6 +339,12 @@ def main() -> int:
     target.add_argument(
         "--all-interested", action="store_true", help="Every interested posting without a letter."
     )
+    parser.add_argument(
+        "--language",
+        choices=LANGUAGES,
+        default=DEFAULT_LANGUAGE,
+        help="Language of the letters (default: fr).",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Show count and estimated cost.")
     args = parser.parse_args()
 
@@ -359,7 +383,7 @@ def main() -> int:
         failures = 0
         for posting in postings:
             try:
-                letter = write_letter(session, posting, profile, backend)
+                letter = write_letter(session, posting, profile, backend, language=args.language)
             except Exception as exc:
                 session.rollback()
                 failures += 1
